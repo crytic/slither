@@ -21,7 +21,7 @@ from slither.detectors.abstract_detector import (
     DETECTOR_INFO,
 )
 from slither.slithir.operations.event_call import EventCall
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def _written_flow(sv: StateVariable, node: Node) -> Flow | None:
@@ -148,10 +148,7 @@ contract C {
             flows = []
             for node, sv, _ in nodes:
                 info += ["\t- ", node, " \n"]
-                flow = _written_flow(sv, node)
-                if flow is not None:
-                    info += [flow_description(flow)]
-                    flows.append(flow_element(flow, node))
+                add_flow(info, flows, _written_flow(sv, node), node)
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)
         return results

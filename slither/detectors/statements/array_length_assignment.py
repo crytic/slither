@@ -18,7 +18,7 @@ from slither.slithir.operations.binary import Binary
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
 from slither.core.declarations.contract import Contract
-from slither.utils.output import Output, SupportedOutput, flow_description, flow_element
+from slither.utils.output import JsonDict, Output, SupportedOutput, add_flow
 
 
 def _length_flow(node: Node) -> Flow | None:
@@ -148,11 +148,8 @@ Otherwise, thoroughly review the contract to ensure a user-controlled variable c
                     node,
                     "\n",
                 ]
-                flow = _length_flow(node)
-                additional_fields = None
-                if flow is not None:
-                    node_info += [flow_description(flow)]
-                    additional_fields = {"flow": [flow_element(flow, node)]}
-                res = self.generate_result(node_info, additional_fields)
+                flows: list[JsonDict] = []
+                add_flow(node_info, flows, _length_flow(node), node)
+                res = self.generate_result(node_info, {"flow": flows} if flows else None)
                 results.append(res)
         return results

@@ -492,6 +492,17 @@ def flow_element(flow: "Flow", sink: Node | None = None) -> JsonDict:
     return element
 
 
+def add_flow(
+    info: list[Any], flows: list[JsonDict], flow: "Flow | None", sink: Node, indent: str = "\t\t"
+) -> None:
+    """Describe flow, which reaches sink, at the end of info and add its element to flows.
+    Nothing is added without a flow."""
+    if flow is None:
+        return
+    info.append(flow_description(flow, indent))
+    flows.append(flow_element(flow, sink))
+
+
 # endregion
 ###################################################################################
 ###################################################################################

@@ -5,7 +5,7 @@ Module detecting usage of more than one dynamic type in abi.encodePacked() argum
 from slither.analyses.data_dependency.data_dependency import DATA_DEPENDENCY
 from slither.detectors.scope import Scope
 from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
-from slither.utils.output import Output
+from slither.utils.output import Output, add_flow
 from slither.core.cfg.node import Node
 from slither.core.declarations import Contract, Function, SolidityFunction
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -115,8 +115,7 @@ Use `abi.encode()`, preferably."""
             ]
             flows = []
             for flow in _argument_flows(node, arguments):
-                info += [flow_description(flow)]
-                flows.append(flow_element(flow, node))
+                add_flow(info, flows, flow, node)
             json = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(json)
         return results

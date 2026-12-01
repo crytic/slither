@@ -41,7 +41,7 @@ from slither.slithir.operations import (
 from slither.core.variables.state_variable import StateVariable
 
 
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def arbitrary_send(func: Function) -> bool | list[Node]:
@@ -173,10 +173,7 @@ Bob calls `setDestination` and `withdraw`. As a result he withdraws the contract
             flows = []
             for node in nodes:
                 info += ["\t- ", node, "\n"]
-                flow = _destination_flow(node)
-                if flow is not None:
-                    info += [flow_description(flow)]
-                    flows.append(flow_element(flow, node))
+                add_flow(info, flows, _destination_flow(node), node)
 
             res = self.generate_result(info, {"flow": flows} if flows else None)
             results.append(res)

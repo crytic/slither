@@ -42,7 +42,7 @@ from slither.slithir.operations import (
 )
 from slither.slithir.operations.operation import Operation
 from slither.slithir.variables import Constant, StateIRVariable
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def _address_like(type_: object) -> bool:
@@ -276,9 +276,7 @@ Bob calls `updateOwner` without specifying the `newOwner`, so Bob loses ownershi
                     for sink in inner:
                         info += ["\t\t\t- ", sink, "\n"]
                     flow = _attribution_flow(function, var, sink_values[(var, node)], node)
-                    if flow is not None:
-                        info += [flow_description(flow, "\t\t\t")]
-                        flows.append(flow_element(flow, node))
+                    add_flow(info, flows, flow, node, "\t\t\t")
                 results.append(self.generate_result(info, {"flow": flows} if flows else None))
         return results
 

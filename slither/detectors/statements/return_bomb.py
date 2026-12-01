@@ -14,7 +14,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LowLevelCall
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
-from slither.utils.output import Output, flow_description, flow_element
+from slither.utils.output import Output, add_flow
 
 
 def _destination_flow(node: Node) -> Flow | None:
@@ -137,10 +137,7 @@ Callee unexpectedly makes the caller OOG.
                 flows = []
                 for node in sorted(nodes, key=lambda x: x.node_id):
                     info += ["\t", node, "\n"]
-                    flow = _destination_flow(node)
-                    if flow is not None:
-                        info += [flow_description(flow)]
-                        flows.append(flow_element(flow, node))
+                    add_flow(info, flows, _destination_flow(node), node)
 
                 res = self.generate_result(info, {"flow": flows} if flows else None)
                 results.append(res)
