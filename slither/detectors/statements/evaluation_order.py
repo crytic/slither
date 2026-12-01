@@ -3,8 +3,11 @@ Module detecting expressions whose result depends on the order solc evaluates th
 """
 
 from dataclasses import dataclass, field
+from logging import Logger
+from typing import TYPE_CHECKING
 
 from slither.core.cfg.node import Node
+from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.event import Event
 from slither.core.declarations.function import Function
 from slither.core.expressions.assignment_operation import (
@@ -25,7 +28,15 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import EventCall, HighLevelCall, LowLevelCall, NewContract as New
+from slither.slithir.operations import (
+    EventCall,
+    HighLevelCall,
+    LibraryCall,
+    LowLevelCall,
+    NewContract as New,
+)
+from slither.slithir.operations.operation import Operation
+from slither.detectors.scope import Scope
 from slither.utils.output import Output
 from slither.visitors.slithir.evaluation_order import (
     WRITING_UNARY,
@@ -33,6 +44,10 @@ from slither.visitors.slithir.evaluation_order import (
     call_operands,
     children,
 )
+
+
+if TYPE_CHECKING:
+    from slither import Slither
 
 
 @dataclass
@@ -67,12 +82,35 @@ def _target(expression: Expression) -> Variable | None:
     return None
 
 
+def _is_observable(ir: Operation) -> bool:
+    """Whether ir has an effect outside the contract's storage: an event, a contract creation,
+    or a call that may change state. A view or pure callee, a getter, a staticcall and an
+    internal library function (whose operations are the caller's) have none."""
+    if isinstance(ir, (EventCall, New)):
+        return True
+    if isinstance(ir, LowLevelCall):
+        return ir.function_name != "staticcall"
+    if not isinstance(ir, HighLevelCall):
+        return False
+    if ir.called_getter is not None:
+        return False
+    callee = ir.called_function
+    if callee is None:
+        return True
+    if isinstance(ir, LibraryCall) and callee.visibility in ("internal", "private"):
+        return False
+    return not (callee.view or callee.pure)
+
+
 class EvaluationOrder(AbstractDetector):
     """
     Detect expressions whose operands solc's pipelines evaluate in different orders, when the
     result depends on the order
     """
 
+    # Every declaration once, those of contracts only inherited from included
+    SCOPE = Scope.FUNCTION_DECLARATIONS
+    LANGUAGE = "solidity"
     ARGUMENT = "evaluation-order"
     HELP = "Result depends on the order solc evaluates operands in"
     IMPACT = DetectorClassification.LOW
@@ -122,6 +160,12 @@ the result."""
         "local variables, so the order is explicit."
     )
 
+    def __init__(
+        self, compilation_unit: SlitherCompilationUnit, slither: "Slither", logger: Logger
+    ) -> None:
+        super().__init__(compilation_unit, slither, logger)
+        self._function_effects: dict[Function, _Effects] = {}
+
     def _called_effects(self, function: Function) -> _Effects:
         cached = self._function_effects.get(function)
         if cached is not None:
@@ -129,10 +173,7 @@ the result."""
         effects = _Effects(
             set(function.all_state_variables_read()), set(function.all_state_variables_written())
         )
-        observable = (EventCall, HighLevelCall, LowLevelCall, New)
-        effects.observable = any(
-            isinstance(ir, observable) for ir in function.all_slithir_operations()
-        )
+        effects.observable = any(_is_observable(ir) for ir in function.all_slithir_operations())
         self._function_effects[function] = effects
         return effects
 
@@ -207,21 +248,16 @@ the result."""
             pending += children(expression)
         return None
 
-    def _detect(self) -> list[Output]:
-        self._function_effects: dict[Function, _Effects] = {}
-        results = []
-        for contract in self.compilation_unit.contracts_derived:
-            if self.compilation_unit.is_vyper:
-                break
-            for function in contract.functions_and_modifiers_declared:
-                for node in function.nodes:
-                    if self._node_dependence(node) is None:
-                        continue
-                    info: DETECTOR_INFO = [
-                        function,
-                        " evaluates operands in an order that depends on the solc pipeline: ",
-                        node,
-                        "\n",
-                    ]
-                    results.append(self.generate_result(info))
+    def visit_function(self, function: Function) -> list[Output]:
+        results: list[Output] = []
+        for node in function.nodes:
+            if self._node_dependence(node) is None:
+                continue
+            info: DETECTOR_INFO = [
+                function,
+                " evaluates operands in an order that depends on the solc pipeline: ",
+                node,
+                "\n",
+            ]
+            results.append(self.generate_result(info))
         return results

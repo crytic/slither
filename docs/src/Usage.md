@@ -174,6 +174,7 @@ Slither offers several ways to suppress results:
 `--warn-unused-ignores` lists the comments that suppressed nothing, in the files whose results can
 be kept: a comment in a file `--filter-paths` drops is not listed, and a comment that suppressed a
 result a path filter dropped counts as used.
+
 - By adding `@custom:security non-reentrant` before the variable declaration will indicate to Slither that the external calls from this variable are non-reentrant
 - By running the triage mode (see below)
 

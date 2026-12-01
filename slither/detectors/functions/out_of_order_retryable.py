@@ -1,8 +1,19 @@
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
 from slither.slithir.operations import HighLevelCall
-from slither.detectors.abstract_detector import AbstractDetector, DetectorClassification
+from slither.detectors.abstract_detector import (
+    AbstractDetector,
+    DetectorClassification,
+    DETECTOR_INFO,
+)
 from slither.utils.output import Output
+
+
+_TICKET_FUNCTIONS = (
+    "createRetryableTicket",
+    "outboundTransferCustomRefund",
+    "unsafeCreateRetryableTicket",
+)
 
 
 class OutOfOrderRetryable(AbstractDetector):
@@ -67,79 +78,57 @@ Bob calls `doStuffOnL2` but the first retryable ticket calling `claim_rewards` f
 
     WIKI_RECOMMENDATION = "Do not rely on the order or successful execution of retryable tickets."
 
-    key = "OUTOFORDERRETRYABLE"
-
-    def _detect_multiple_tickets(
-        self, function: FunctionContract, node: Node, visited: list[Node]
-    ) -> None:
-        if node in visited:
-            return
-
-        visited = visited + [node]
-
-        fathers_context = []
-
-        for father in node.fathers:
-            if self.key in father.context:
-                fathers_context += father.context[self.key]
-
-        # Exclude path that dont bring further information
-        if node in self.visited_all_paths:
-            if all(f_c in self.visited_all_paths[node] for f_c in fathers_context):
-                return
-        else:
-            self.visited_all_paths[node] = []
-
-        self.visited_all_paths[node] = self.visited_all_paths[node] + fathers_context
-
-        if self.key not in node.context:
-            node.context[self.key] = fathers_context
-
-        # include ops from internal function calls
-        internal_ops = []
+    @staticmethod
+    def _tickets(node: Node) -> int:
+        """The retryable tickets node creates, itself or in the functions it calls"""
+        operations = list(node.irs)
         for ir in node.internal_calls:
             if isinstance(ir.function, Function):
-                internal_ops += ir.function.all_slithir_operations()
+                operations += ir.function.all_slithir_operations()
+        return sum(
+            1
+            for ir in operations
+            if isinstance(ir, HighLevelCall)
+            and ir.called_function is not None
+            and ir.called_function.name in _TICKET_FUNCTIONS
+        )
 
-        # analyze node for retryable tickets
-        for ir in node.irs + internal_ops:
-            if (
-                isinstance(ir, HighLevelCall)
-                and ir.called_function is not None
-                and ir.called_function.name
-                in [
-                    "createRetryableTicket",
-                    "outboundTransferCustomRefund",
-                    "unsafeCreateRetryableTicket",
-                ]
-            ):
-                node.context[self.key].append(node)
-
-        if len(node.context[self.key]) > 1:
-            self.results.append(node.context[self.key])
-            return
-
-        for son in node.sons:
-            self._detect_multiple_tickets(function, son, visited)
+    @staticmethod
+    def _multiple_tickets(function: FunctionContract) -> list[tuple[Node, ...]]:
+        """The ticket-creating nodes of the paths of function creating more than one ticket,
+        up to the second ticket of each path (loops included)"""
+        found: list[tuple[Node, ...]] = []
+        entry = function.entry_point
+        if entry is None:
+            return found
+        seen: set[tuple[Node, tuple[Node, ...]]] = set()
+        worklist: list[tuple[Node, tuple[Node, ...]]] = [(entry, ())]
+        while worklist:
+            node, tickets = worklist.pop(0)
+            if (node, tickets) in seen:
+                continue
+            seen.add((node, tickets))
+            created = OutOfOrderRetryable._tickets(node)
+            if len(tickets) + created > 1:
+                path = tuple(dict.fromkeys(tickets + (node,) * min(created, 1)))
+                if path not in found:
+                    found.append(path)
+                continue
+            if created:
+                tickets = (*tickets, node)
+            worklist += [(son, tickets) for son in node.sons]
+        return found
 
     def _detect(self) -> list[Output]:
         results = []
-
-        self.results = []
-        self.visited_all_paths = {}
-
+        found: list[tuple[Node, ...]] = []
         for contract in self.compilation_unit.contracts:
             for function in contract.functions:
-                if (
-                    function.is_implemented
-                    and function.contract_declarer == contract
-                    and function.entry_point
-                ):
-                    function.entry_point.context[self.key] = []
-                    self._detect_multiple_tickets(function, function.entry_point, [])
+                if function.is_implemented and function.contract_declarer == contract:
+                    found += self._multiple_tickets(function)
 
-        for multiple_tickets in self.results:
-            info = ["Multiple retryable tickets created in the same function:\n"]
+        for multiple_tickets in found:
+            info: DETECTOR_INFO = ["Multiple retryable tickets created in the same function:\n"]
 
             for x in multiple_tickets:
                 info += ["\t -", x, "\n"]

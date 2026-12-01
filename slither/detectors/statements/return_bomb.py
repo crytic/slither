@@ -15,6 +15,7 @@ from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LowLevelCall
 from slither.analyses.data_dependency.data_dependency import is_tainted
 from slither.analyses.dataflow.explain import Flow, explain_tainted
+from slither.slithir.interpreter.abi import is_dynamic
 from slither.utils.output import Output, add_flow
 
 
@@ -82,11 +83,9 @@ Callee unexpectedly makes the caller OOG.
 
     @staticmethod
     def is_dynamic_type(ty: Type) -> bool:
-        # ty.is_dynamic ?
-        name = str(ty)
-        if "[]" in name or name in ("bytes", "string"):
-            return True
-        return False
+        """Whether ty is ABI-encoded with a dynamic size: bytes, string, dynamic arrays, and
+        the arrays and structs holding one"""
+        return is_dynamic(ty)
 
     def get_nodes_for_function(self, function: Function, contract: Contract) -> list[Node]:
         nodes: list[Node] = []

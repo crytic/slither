@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from slither.analyses.manager import Analysis
-from slither.analyses.constant_value import folded_constant
+from slither.analyses.constant_value import folded_variable
 from slither.analyses.storage_pointer.propagation import (
     holds_pointer,
     is_reference_type,
@@ -67,8 +67,8 @@ def _constant_slot(value: object) -> int | None:
     slot = None
     if isinstance(value, Constant) and isinstance(value.value, int):
         slot = value.value
-    elif isinstance(value, StateVariable):
-        slot = folded_constant(value)
+    else:
+        slot = folded_variable(value)
     return None if slot is None or isinstance(slot, bool) else slot
 
 

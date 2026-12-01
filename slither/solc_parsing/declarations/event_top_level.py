@@ -4,6 +4,7 @@ EventTopLevel module
 
 from typing import TYPE_CHECKING
 
+from slither.core.declarations.natspec import parse_natspec
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations.event_top_level import EventTopLevel
 from slither.core.variables.event_variable import EventVariable
@@ -31,6 +32,7 @@ class EventTopLevelSolc(CallerContextExpression):
 
         self._event.name = event_data.name
         self._event.anonymous = event_data.anonymous
+        self._event.natspec = parse_natspec(event_data.documentation)
         self._elemsNotParsed = event_data.parameters.parameters
 
     def analyze(self) -> None:

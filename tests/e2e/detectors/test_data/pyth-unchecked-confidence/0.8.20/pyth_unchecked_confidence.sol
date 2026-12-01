@@ -201,4 +201,34 @@ contract C {
         // Use price
     }
 
+    // Returning the price used to abort the detector
+    function bad3(bytes32 id) public view returns (PythStructs.Price memory) {
+        return pyth.getPriceUnsafe(id);
+    }
+
+    // Arithmetic on the confidence is not a check
+    function bad4(bytes32 id) public view returns (uint256) {
+        uint256 scaled = pyth.getPrice(id).conf * 2;
+        return scaled;
+    }
+
+    function good3(bytes32 id) public view {
+        require(pyth.getPrice(id).conf < 10000);
+    }
+
+    function good4(bytes32 id) public view {
+        PythStructs.Price memory price = pyth.getPrice(id);
+        PythStructs.Price memory copy = price;
+        require(copy.conf * 100 < uint64(price.price));
+    }
+
+    function good5(bytes32 id) public view {
+        PythStructs.Price memory price = pyth.getPrice(id);
+        _checkConfidence(price);
+    }
+
+    function _checkConfidence(PythStructs.Price memory price) internal pure {
+        require(price.conf < 10000);
+    }
+
 }

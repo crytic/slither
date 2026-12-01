@@ -391,12 +391,14 @@ class EventDefinition(ASTNode):
     parameters: ParameterList
     # An anonymous event logs no topic for its signature
     anonymous: bool = False
+    documentation: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)
 class ErrorDefinition(ASTNode):
     name: str
     parameters: ParameterList
+    documentation: str | None = None
 
 
 @dataclass(slots=True, kw_only=True)

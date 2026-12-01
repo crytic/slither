@@ -7,17 +7,37 @@ from slither.core.declarations.binding import CallKind
 from slither.core.declarations.solidity_variables import SolidityVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import HighLevelCall, LibraryCall
+from slither.slithir.operations.operation import Operation
+
+
+_SAFE_TRANSFER_FROM = "safeTransferFrom(address,address,address,uint256)"
+_TRANSFER_FROM = "transferFrom(address,address,uint256)"
+
+
+def _from_of(ir: Operation) -> Variable | SolidityVariable | None:
+    """The `from` argument of a transferFrom, or of a library safeTransferFrom; None for
+    any other operation, or when the argument is a constant."""
+    if not isinstance(ir, HighLevelCall) or ir.called_function is None:
+        return None
+    signature = ir.called_function.solidity_signature
+    if signature == _SAFE_TRANSFER_FROM and isinstance(ir, LibraryCall):
+        argument = ir.arguments[1]
+    elif signature == _TRANSFER_FROM:
+        argument = ir.arguments[0]
+    else:
+        return None
+    return argument if isinstance(argument, (Variable, SolidityVariable)) else None
 
 
 def _from_argument(node: Node) -> Variable | None:
     """The `from` argument of node's transferFrom or safeTransferFrom."""
-    for ir in node.irs:
-        if not isinstance(ir, HighLevelCall) or ir.called_function is None:
+    for ir in node.irs_of(HighLevelCall):
+        if ir.called_function is None:
             continue
         signature = ir.called_function.solidity_signature
-        if signature == "safeTransferFrom(address,address,address,uint256)":
+        if signature == _SAFE_TRANSFER_FROM:
             argument = ir.arguments[1]
-        elif signature == "transferFrom(address,address,uint256)":
+        elif signature == _TRANSFER_FROM:
             argument = ir.arguments[0]
         else:
             continue
@@ -66,10 +86,7 @@ class ArbitrarySendErc20:
                 for call in f.calls
                 if call.kind is CallKind.LIBRARY and isinstance(call.target, Function)
             ]
-            if (
-                "transferFrom(address,address,uint256)" in all_high_level_calls
-                or "safeTransferFrom(address,address,address,uint256)" in all_library_calls
-            ):
+            if _TRANSFER_FROM in all_high_level_calls or _SAFE_TRANSFER_FROM in all_library_calls:
                 if (
                     "permit(address,address,uint256,uint256,uint8,bytes32,bytes32)"
                     in all_high_level_calls
@@ -87,42 +104,12 @@ class ArbitrarySendErc20:
             ir = call.operation
             if not isinstance(ir, HighLevelCall):
                 continue
-            if (
-                isinstance(ir, LibraryCall)
-                and ir.function is not None
-                and ir.function.solidity_signature
-                == "safeTransferFrom(address,address,address,uint256)"
-                and isinstance(ir.arguments[1], (Variable, SolidityVariable))
-                and not (
-                    is_dependent(
-                        ir.arguments[1],
-                        SolidityVariableComposed("msg.sender"),
-                        ir.node,
-                    )
-                    or is_dependent(
-                        ir.arguments[1],
-                        SolidityVariable("this"),
-                        ir.node,
-                    )
-                )
-            ):
-                results.append((function, ir.node))
-            elif (
-                ir.called_function is not None
-                and ir.called_function.solidity_signature == "transferFrom(address,address,uint256)"
-                and isinstance(ir.arguments[0], (Variable, SolidityVariable))
-                and not (
-                    is_dependent(
-                        ir.arguments[0],
-                        SolidityVariableComposed("msg.sender"),
-                        ir.node,
-                    )
-                    or is_dependent(
-                        ir.arguments[0],
-                        SolidityVariable("this"),
-                        ir.node,
-                    )
-                )
+            argument = _from_of(ir)
+            if argument is None:
+                continue
+            if not (
+                is_dependent(argument, SolidityVariableComposed("msg.sender"), ir.node)
+                or is_dependent(argument, SolidityVariable("this"), ir.node)
             ):
                 results.append((function, ir.node))
 

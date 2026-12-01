@@ -80,3 +80,47 @@ contract EvaluationOrder {
         return bump() + 1;
     }
 }
+
+library PureMath {
+    function double(uint256 a) internal pure returns (uint256) {
+        return a * 2;
+    }
+}
+
+interface IBalance {
+    function balanceOf(address who) external view returns (uint256);
+}
+
+contract Observability {
+    IBalance token;
+    uint256 total;
+
+    function twice() internal view returns (uint256) {
+        return PureMath.double(total);
+    }
+
+    function held() internal view returns (uint256) {
+        return token.balanceOf(address(this));
+    }
+
+    // A pure library helper and a view external call have no effect the order could change
+    function viewsOnly() external view returns (uint256) {
+        return twice() + held();
+    }
+}
+
+// Declared in a base only: checked too
+contract OrderBase {
+    uint256 counter;
+
+    function step() internal returns (uint256) {
+        counter += 1;
+        return counter;
+    }
+
+    function stepThenRead() external returns (uint256) {
+        return step() + counter;
+    }
+}
+
+contract OrderDerived is OrderBase {}

@@ -97,9 +97,9 @@ contract C {
         for function in contract.functions_entry_points:
             nodes = []
 
-            # Check for any events in the function and skip if found
+            # Check for any events in the function or its callees and skip if found
             # Note: not checking if event corresponds to critical parameter
-            if function.irs_of(EventCall):
+            if any(isinstance(ir, EventCall) for ir in function.all_slithir_operations()):
                 continue
 
             # Ignore constructors and private/internal functions

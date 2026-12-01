@@ -49,4 +49,13 @@ contract Bug{
   function good5(address newOwner) onlyAdmin external {
     operator = newOwner; // operator is not used for access control in any modifier
   }
+
+  function good6(address newOwner) onlyAdmin external {
+    owner = newOwner;
+    _logOwner(); // Event emitted by a helper
+  }
+
+  function _logOwner() internal {
+    emit Owner(owner);
+  }
 }
