@@ -107,6 +107,8 @@ class CompilationUnitBuilder:
         self.symbols = SymbolTable()
         self._contract_syntax: dict[Contract, ContractSyntax] = {}
         self._bodies: list[tuple[Function, FunctionSyntax, StateSSATable]] = []
+        # The id of each declaration, by canonical name: its copies share it
+        self._function_ids: dict[str, int] = {}
 
     def source(self, line: int) -> Source:
         source = Source(self.compilation_unit)
@@ -463,6 +465,9 @@ class CompilationUnitBuilder:
             key = function.canonical_name
             if key in functions or key in modifiers:
                 raise IRTextBuildError(f"{key} is declared twice", function_syntax.line)
+            # Like the AST ids of solc: the copies of a declaration share its id, which binds
+            # a declaration to its copy in a contract (dispatch.bound_in)
+            function.id = self._function_ids.setdefault(key, len(self._function_ids) + 1)
             if isinstance(function, Modifier):
                 modifiers[key] = function
                 self.compilation_unit.add_modifier(function)
