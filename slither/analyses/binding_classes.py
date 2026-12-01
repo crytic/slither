@@ -139,7 +139,7 @@ def _pointer_facts(function: Function) -> Iterable[PointerFact]:
         named = {v for ir in node.irs for v in _operands(ir) if isinstance(v, StateVariable)}
         read = frozenset(node.state_variables_read) - named
         written = frozenset(node.state_variables_written) - named
-        through = node_state_variables_written_through_parameters(node)
+        through = node_state_variables_written_through_parameters(function, node)
         if read or written or through:
             yield declaration, node.node_id, read, written, through
 

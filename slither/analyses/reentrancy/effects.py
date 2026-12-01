@@ -87,6 +87,7 @@ from slither.analyses.storage_pointer import (
 from slither.analyses.storage_pointer.propagation import is_storage_pointer
 from slither.core.cfg.node import Node, NodeType
 from slither.core.compilation_unit import SlitherCompilationUnit
+from slither.core.declarations.binding import call_of
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function, FunctionLanguage
 from slither.core.declarations.modifier import Modifier
@@ -518,7 +519,7 @@ class EffectSummaries:
     ) -> EffectState:
         if cfg.entry_point is None:
             return EffectState(reachable=True, facts=dict(start.facts))
-        post = solve(EffectAnalysis(self, owner, frame, placeholder), cfg, start)
+        post = solve(EffectAnalysis(self, cfg, owner, frame, placeholder), cfg, start)
         exit_state = EffectState()
         for node, state in post.items():
             if not node.sons and node.type is not NodeType.THROW:
@@ -621,14 +622,19 @@ def conservative_summary(function: Function, facts: Facts) -> EffectState:
 
 
 class EffectAnalysis(ForwardAnalysis[EffectState]):
+    """The effects of the CFG of body (a binding: the function, or one of its modifiers) for
+    owner, the function whose summary is computed."""
+
     def __init__(
         self,
         summaries: EffectSummaries,
+        body: Function,
         owner: Function,
         frame: Frame,
         placeholder: Placeholder | None,
     ) -> None:
         self.summaries = summaries
+        self.body = body
         self.owner = owner
         self.frame = frame
         self.placeholder = placeholder
@@ -645,7 +651,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         if node.type is NodeType.PLACEHOLDER and self.placeholder is not None:
             self.placeholder(state)
             return
-        NodeTransfer(self.summaries, self.frame, node, state).run()
+        NodeTransfer(self.summaries, self.frame, self.body, node, state).run()
 
     def successors(self, node: Node, post: EffectState) -> list[tuple[Node, EffectState]]:
         if not post.reachable:
@@ -656,7 +662,7 @@ class EffectAnalysis(ForwardAnalysis[EffectState]):
         conditions = node.irs_of(Condition)
         if son_true is None or son_false is None or not conditions:
             return [(son, post) for son in node.sons]
-        transfer = NodeTransfer(self.summaries, self.frame, node, post)
+        transfer = NodeTransfer(self.summaries, self.frame, self.body, node, post)
         value = transfer.value(conditions[-1].value)
         successors = _branch_successors(son_true, son_false, value, post)
         compared = transfer.compared_slot(conditions[-1].value)
@@ -697,13 +703,19 @@ def _branch_successors(
 
 
 class NodeTransfer:
-    """Applies the operations of one node to a state."""
+    """Applies the operations of one node of binding to a state."""
 
     def __init__(
-        self, summaries: EffectSummaries, frame: Frame, node: Node, state: EffectState
+        self,
+        summaries: EffectSummaries,
+        frame: Frame,
+        binding: Function,
+        node: Node,
+        state: EffectState,
     ) -> None:
         self.summaries = summaries
         self.frame = frame
+        self.binding = binding
         self.node = node
         self.state = state
         self.feeds_call = any(classify_call(ir) is not None for ir in node.irs)
@@ -788,7 +800,7 @@ class NodeTransfer:
             return False
         if isinstance(ir, LowLevelCall) and ir.function_name != "call":
             return False
-        if self.summaries.created_instance(self.node.function, ir.destination) is not None:
+        if self.summaries.created_instance(self.binding, ir.destination) is not None:
             return False
         variable = _destination_variable(self.node, ir.destination)
         return variable is not None and self.summaries.is_trusted(variable)
@@ -808,7 +820,7 @@ class NodeTransfer:
     def _known_code_reenters(self, ir: HighLevelCall) -> bool:
         """Whether the callee can reenter, if the destination is an instance this codebase
         created (it runs that contract's function): only through the calls it makes."""
-        created = self.summaries.created_instance(self.node.function, ir.destination)
+        created = self.summaries.created_instance(self.binding, ir.destination)
         target = ir.called_function
         if created is None or isinstance(ir, LibraryCall):
             return True
@@ -860,7 +872,7 @@ class NodeTransfer:
         other call sites' variables are not written here.
         """
         through_parameters = (
-            node_state_variables_written_through_parameters(self.node)
+            node_state_variables_written_through_parameters(self.binding, self.node)
             if self.written_roots
             else frozenset()
         )
@@ -1004,15 +1016,21 @@ class NodeTransfer:
 
     # Operations
 
+    def _callee(self, ir: Operation) -> Function | None:
+        """The function a call of the binding runs (slither.core.declarations.binding)"""
+        call = call_of(self.binding, ir)
+        target = None if call is None else call.target
+        return target if isinstance(target, Function) else None
+
     def operation(self, ir: Operation) -> None:
         if isinstance(ir, (Index, Member, Length)):
             self.reference(ir)
         elif isinstance(ir, InternalCall) and ir.is_modifier_call:
             return
         elif isinstance(ir, (InternalCall, LibraryCall)):
-            self.internal_call(ir, ir.function, self.frame)
+            self.internal_call(ir, self._callee(ir), self.frame)
         elif isinstance(ir, HighLevelCall) and _is_self_call(ir):
-            self.internal_call(ir, ir.called_function, replace(self.frame, principal=THIS))
+            self.internal_call(ir, self._callee(ir), replace(self.frame, principal=THIS))
         elif isinstance(ir, SolidityCall):
             self.solidity_call(ir)
         elif isinstance(ir, EventCall):
