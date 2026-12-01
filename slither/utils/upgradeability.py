@@ -444,7 +444,7 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
     fallback = proxy.fallback_function
     if fallback is None:
         return None
-    for node in fallback.all_nodes():
+    for binding, node in fallback.all_bound_nodes():
         ir_delegate = _delegatecall_destination_in_irs(node)
         if ir_delegate is not None:
             delegate = ir_delegate
@@ -455,7 +455,7 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
             and isinstance(node.inline_asm, str)
             and "delegatecall" in node.inline_asm
         ):
-            delegate = extract_delegate_from_asm(proxy, node)
+            delegate = extract_delegate_from_asm(proxy, binding, node)
         elif node.type == NodeType.EXPRESSION:
             dest = _delegatecall_destination(node.expression)
             if isinstance(dest, Identifier):
@@ -496,7 +496,7 @@ def _delegatecall_destination(expression: Expression | None) -> Expression | Non
     return dest
 
 
-def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None:
+def extract_delegate_from_asm(contract: Contract, binding: Function, node: Node) -> Variable | None:
     """
     Finds a Variable with a name matching the argument passed into a delegatecall, when all we have is an Assembly node
     with a block of code as one long string. Usually only the case for solc versions < 0.6.0.
@@ -504,6 +504,7 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
     Should typically be called by find_delegate_in_fallback(proxy).
     Args:
         contract: The parent Contract.
+        binding: The function the node runs in.
         node: The Assembly Node (i.e., node.type == NodeType.ASSEMBLY)
 
     Returns:
@@ -529,7 +530,7 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
                 ),
                 None,
             )
-        for v in node.function.variables_read_or_written:
+        for v in binding.variables_read_or_written:
             if v.name == dest:
                 if isinstance(v, LocalVariable) and v.expression is not None:
                     e = v.expression
@@ -540,7 +541,7 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
                     return v
     if "_fallback_asm" in dest or "_slot" in dest:
         dest = dest.split("_")[0]
-    return find_delegate_from_name(contract, dest, node.function)
+    return find_delegate_from_name(contract, dest, binding)
 
 
 def find_delegate_from_name(
