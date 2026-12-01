@@ -9,9 +9,13 @@ from typing import TYPE_CHECKING
 
 from slither.core.expressions import Literal, TypeConversion
 from slither.core.expressions.expression import Expression
+from slither.core.solidity_types import ArrayType
+from slither.core.solidity_types.bounded_array_type import BoundedArrayType
 from slither.core.solidity_types.type import Type
+from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.visitors.expression.export_values import ExportValues
 
 if TYPE_CHECKING:
     from slither.slithir.operations import Operation
@@ -94,3 +98,16 @@ def converted_literal_initializer(variable: Variable) -> FoldedConstant | None:
     if isinstance(expression, TypeConversion) and isinstance(expression.expression, Literal):
         return _constant(expression.expression)
     return None
+
+
+def length_state_variables(array_type: Type) -> list[StateVariable]:
+    """The state variables (constants) the length of a fixed array type is written with, as in
+    `uint[N] a`, and the bound of Vyper's `DynArray[T, N]`"""
+    length: Expression | None = None
+    if isinstance(array_type, BoundedArrayType):
+        length = array_type.max_length_expression
+    elif isinstance(array_type, ArrayType):
+        length = array_type.length
+    if not length:
+        return []
+    return [v for v in ExportValues(length).result() if isinstance(v, StateVariable)]

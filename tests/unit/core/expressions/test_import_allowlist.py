@@ -21,7 +21,6 @@ ALLOWED = frozenset(
         "slither.detectors.statements.evaluation_order",
         "slither.detectors.statements.redundant_statements",
         "slither.detectors.statements.unary",
-        "slither.detectors.variables.unused_state_variables",
         "slither.slithir.convert",
         "slither.slithir.interpreter.interpreter",
         "slither.slithir.operations.operation",
