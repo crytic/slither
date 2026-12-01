@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+from slither.solc_parsing.ast import yul_nodes as y
+from slither.solc_parsing.ast.compact import convert_yul_block
+from slither.solc_parsing.ast.yul_nodes import as_json
 from slither.solc_parsing.yul.text import parse_assembly
 
 # Functional style that every solc from 0.6 accepts as is
@@ -148,9 +151,11 @@ def test_text_parse_matches_solc_yul_ast(version: str, solc_binary_path, tmp_pat
     assert not errors, errors
     ast = compiled["sources"]["C.sol"]["ast"]
     [assembly] = _inline_assemblies(ast)
-    expected = assembly["AST"]
-    parsed = parse_assembly(SHARED.encode(), assembly["src"])
-    assert parsed is not None
+    # Both sides typed: solc's Yul AST through the compact converter
+    expected = as_json(convert_yul_block(assembly["AST"]))
+    block = parse_assembly(SHARED.encode(), assembly["src"])
+    assert block is not None
+    parsed = as_json(block)
     # solc's file index is that of the compilation; the text parser takes the statement's
     differences = _differences(_shape(parsed), _shape(expected))
     if version.startswith("0.8"):
@@ -180,13 +185,15 @@ def test_legacy_builtins_without_parentheses() -> None:
     source = "assembly { let r := delegatecall(gas, a, 0, calldatasize, 0, 0) x := sha3(0, 32) }"
     block = parse_assembly(source.encode(), f"0:{len(source)}:0")
     assert block is not None
-    let, assign = block["statements"]
-    call = let["value"]
-    assert call["functionName"]["name"] == "delegatecall"
-    gas, address = call["arguments"][:2]
-    assert gas["nodeType"] == "YulFunctionCall" and gas["functionName"]["name"] == "gas"
-    assert address == {"nodeType": "YulIdentifier", "src": address["src"], "name": "a"}
-    assert assign["value"]["functionName"]["name"] == "keccak256"
+    let, assign = block.statements
+    assert isinstance(let, y.YulVariableDeclaration) and isinstance(assign, y.YulAssignment)
+    call = let.value
+    assert isinstance(call, y.YulFunctionCall) and call.function_name.name == "delegatecall"
+    gas, address = call.arguments[:2]
+    assert isinstance(gas, y.YulFunctionCall) and gas.function_name.name == "gas"
+    assert address == y.YulIdentifier(src=address.src, name="a")
+    assert isinstance(assign.value, y.YulFunctionCall)
+    assert assign.value.function_name.name == "keccak256"
 
 
 ZOS_PROXY = """

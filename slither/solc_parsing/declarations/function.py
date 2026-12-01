@@ -1,5 +1,5 @@
 import logging
-from typing import TYPE_CHECKING, Optional, TypeVar, Union
+from typing import TYPE_CHECKING, Optional, TypeVar, Union, cast
 
 from slither.core.declarations.visibility import Visibility
 from slither.analyses.storage_pointer.propagation import is_reference_type
@@ -30,7 +30,9 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
     LocalVariableInitFromTupleSolc,
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
-from slither.solc_parsing.yul.text import JsonDict, parse_assembly
+from slither.solc_parsing.ast.nodes import JsonDict
+from slither.solc_parsing.ast.yul_nodes import as_json
+from slither.solc_parsing.yul.text import parse_assembly
 from slither.visitors.expression.export_values import ExportValues
 
 if TYPE_CHECKING:
@@ -760,7 +762,8 @@ class FunctionSolc(CallerContextExpression):
         code = self.compilation_unit.core.source_code.get(source.filename.absolute)
         if code is None:
             return None
-        return parse_assembly(code.encode("utf-8"), src)
+        block = parse_assembly(code.encode("utf-8"), src)
+        return None if block is None else cast("JsonDict", as_json(block))
 
     def _parse_simple_statement(
         self, statement: n.Statement, node: NodeSolc, scope: Scope | Function
