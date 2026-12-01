@@ -46,6 +46,7 @@ from slither.analyses.reentrancy.framework import ForwardAnalysis, solve
 from slither.analyses.reentrancy.origins import Origins
 from slither.analyses.reentrancy.pointer_accesses import (
     NO_POINTER_ACCESSES,
+    NodeAccesses,
     NodeKey,
     PointerAccesses,
     node_key,
@@ -233,8 +234,13 @@ class _CodeFacts:
     fixed: dict[StateVariable, Hashable | None] = field(default_factory=dict)
     applied: dict["SlitherCompilationUnit", frozenset[str]] = field(default_factory=dict)
     pointers: dict[Function, PointerAccesses] = field(default_factory=dict)
+    node_accesses: dict[tuple[Function, Node], NodeAccesses] = field(default_factory=dict)
     run_keys: dict[Function, frozenset[NodeKey]] = field(default_factory=dict)
     restricted: dict[tuple[PointerAccesses, Function], PointerAccesses] = field(
+        default_factory=dict
+    )
+    # One object per table: entries holding the same table then compare by identity
+    interned: dict[frozenset[tuple[NodeKey, NodeAccesses]], PointerAccesses] = field(
         default_factory=dict
     )
 
@@ -349,7 +355,8 @@ class EffectSummaries:
         to this) access through storage pointers in its contract."""
         accesses = self._code.pointers.get(function)
         if accesses is None:
-            accesses = pointer_accesses(_self_call_closure(function))
+            accesses = pointer_accesses(_self_call_closure(function), self._code.node_accesses)
+            accesses = self._code.interned.setdefault(accesses.accesses, accesses)
             self._code.pointers[function] = accesses
         return accesses
 
@@ -362,6 +369,7 @@ class EffectSummaries:
                 keys = frozenset(node_key(n) for _, n in run_nodes(_self_call_closure(callee)))
                 self._code.run_keys[callee] = keys
             restricted = caller.restricted(keys)
+            restricted = self._code.interned.setdefault(restricted.accesses, restricted)
             self._code.restricted[(caller, callee)] = restricted
         return restricted
 
@@ -1337,12 +1345,16 @@ class NodeTransfer:
         entry = EffectEntry(frame, tuple(values), tuple(refs), facts, pointers=self.pointers)
         summary = self.summaries.call_summary(callee, entry)
         returned = self.state.append(summary, ir)
-        if self.state.reachable and ir.lvalue is not None:
-            self.define(ir.lvalue, returned if returned is not None else TOP)
-            returns = callee.returns
-            if len(returns) == 1 and is_storage_pointer(returns[0]):
-                # A storage pointer returned: the result refers to what it refers to
-                self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
+        if not self.state.reachable or ir.lvalue is None:
+            return
+        returns = callee.returns
+        if len(returns) == 1 and is_storage_pointer(returns[0]):
+            # A storage pointer returned: the result refers to what it refers to. It is
+            # re-pointed, not written through (in a loop it still refers to what the previous
+            # iteration's call returned)
+            self.state.refs[ir.lvalue] = summary.returned_refs or frozenset({ANY_PATH})
+            return
+        self.define(ir.lvalue, returned if returned is not None else TOP)
 
 
 _MAX_BRANCH_WALK = 6

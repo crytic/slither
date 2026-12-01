@@ -124,6 +124,63 @@ def test_a_returned_storage_pointer_keeps_its_location(
         assert {str(k.path) for k in state.writes.access_keys} == {"C.store.dest", "C.store.value"}
 
 
+# OpenZeppelin's Checkpoints: _unsafeAccess returns a pointer to a slot assembly computes, and
+# the binary search reads through it in a loop
+CHECKPOINTS = """
+pragma solidity 0.8.19;
+library Checkpoints {
+    struct Checkpoint { uint48 key; uint208 value; }
+    struct Trace { Checkpoint[] checkpoints; }
+    function upperLookup(Trace storage self, uint48 key) internal view returns (uint208) {
+        uint256 high = _upperBinaryLookup(self.checkpoints, key, 0, self.checkpoints.length);
+        return high == 0 ? 0 : _unsafeAccess(self.checkpoints, high - 1).value;
+    }
+    function _upperBinaryLookup(Checkpoint[] storage self, uint48 key, uint256 low, uint256 high)
+        private view returns (uint256)
+    {
+        while (low < high) {
+            uint256 mid = (low + high) / 2;
+            if (_unsafeAccess(self, mid).key > key) {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
+        }
+        return high;
+    }
+    function _unsafeAccess(Checkpoint[] storage self, uint256 pos)
+        private pure returns (Checkpoint storage result)
+    {
+        assembly {
+            mstore(0, self.slot)
+            result.slot := add(keccak256(0, 0x20), pos)
+        }
+    }
+}
+contract Governor {
+    using Checkpoints for Checkpoints.Trace;
+    Checkpoints.Trace internal history;
+    function quorum(uint48 timepoint) public view returns (uint256) {
+        return history.upperLookup(timepoint);
+    }
+}
+"""
+
+
+def test_a_storage_pointer_returned_in_a_loop_is_not_written(
+    slither_from_solidity_source: SlitherFromSource,
+) -> None:
+    """Calling _unsafeAccess again re-points the pointer the previous iteration returned: a
+    view function reading checkpoints writes nothing (it was a writer of any storage, which
+    made OpenZeppelin's quorum a writer of every Governor variable)."""
+    with slither_from_solidity_source(CHECKPOINTS) as slither:
+        contract = slither.get_contract_from_name("Governor")[0]
+        f = contract.get_function_from_signature("quorum(uint48)")
+        assert f is not None
+        state = EffectSummaries().entry_summary(f, {}, OUTER)
+        assert not state.writes.access_keys
+
+
 LOAD_CHAIN = """
 pragma solidity 0.8.19;
 interface IHook { function hook() external; }

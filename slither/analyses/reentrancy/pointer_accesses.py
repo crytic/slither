@@ -83,11 +83,17 @@ def run_nodes(functions: list[Function]) -> list[tuple[Function, Node]]:
     return [pair for function in functions for pair in function.all_bound_nodes()]
 
 
-def pointer_accesses(functions: list[Function]) -> PointerAccesses:
-    """The accesses of the nodes functions (bindings of one contract) run."""
+def pointer_accesses(
+    functions: list[Function], computed: dict[tuple[Function, Node], NodeAccesses]
+) -> PointerAccesses:
+    """The accesses of the nodes functions (bindings of one contract) run; computed holds
+    the accesses of each node in each binding already computed (shared callees)."""
     accesses: dict[NodeKey, NodeAccesses] = {}
     for binding, node in run_nodes(functions):
-        found = _node_accesses(binding, node)
+        found = computed.get((binding, node))
+        if found is None:
+            found = _node_accesses(binding, node)
+            computed[(binding, node)] = found
         if found != _NONE:
             accesses[node_key(node)] = found
     return PointerAccesses(frozenset(accesses.items()))
