@@ -230,7 +230,8 @@ def _message_call(
     if interp.world.code_at(destination) is None:
         raise Revert(b"", "call to an account without code")
     output = _returned_data(interp, frame, ir, destination, data)
-    return abi_decode(output, _return_types(ir), interp.coder_v1(frame.instance.contract))
+    v1 = interp.coder_v1(frame.instance.contract)
+    return abi_decode(output, _return_types(ir), v1, allocates=not interp.vyper)
 
 
 def _is_static(interp: "Interpreter", ir: HighLevelCall | InternalDynamicCall) -> bool:
