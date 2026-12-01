@@ -1,19 +1,19 @@
-Reentrancy in Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#35-39):
-	External calls:
-	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#37)
-	State variables written after the call(s):
-	- book.set(msg.sender,0) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#38)
-		- book.amounts[account] = amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#14)
-	Vault.book (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#30) can be used in cross function reentrancies:
-	- Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#35-39)
-
 Reentrancy in Vault.release() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#46-50):
 	External calls:
-	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#48)
+	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#48) [token call]
 	State variables written after the call(s):
 	- _clear(pending) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#49)
 		- entry.amount = 0 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#42)
 	Vault.pending (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#31) can be used in cross function reentrancies:
 	- Vault.read() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#56-58)
 	- Vault.release() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#46-50)
+
+Reentrancy in Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#35-39):
+	External calls:
+	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#37) [token call]
+	State variables written after the call(s):
+	- book.set(msg.sender,0) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#38)
+		- book.amounts[account] = amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#14)
+	Vault.book (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#30) can be used in cross function reentrancies:
+	- Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.2/storage_pointer_library.sol#35-39)
 

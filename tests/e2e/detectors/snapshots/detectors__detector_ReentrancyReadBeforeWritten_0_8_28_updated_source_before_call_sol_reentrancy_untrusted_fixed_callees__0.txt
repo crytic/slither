@@ -1,6 +1,6 @@
 Reentrancy in Late.claim() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/updated_source_before_call.sol#31-36):
 	External calls:
-	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/updated_source_before_call.sol#33)
+	- token.transfer(msg.sender,amount) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/updated_source_before_call.sol#33) [token call]
 	State variables written after the call(s):
 	- circulating += amount (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/updated_source_before_call.sol#35)
 	Late.circulating (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/updated_source_before_call.sol#28) can be used in cross function reentrancies:

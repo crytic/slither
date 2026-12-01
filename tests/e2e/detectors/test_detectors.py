@@ -979,6 +979,7 @@ ALL_TESTS = [
         "reentrancy-events.sol",
         "0.7.6",
     ),
+    Test(all_detectors.ReentrancyEvent, "cross_function_events.sol", "0.8.28"),
     Test(
         all_detectors.ReentrancyBalance,
         "reentrancy_balance.sol",

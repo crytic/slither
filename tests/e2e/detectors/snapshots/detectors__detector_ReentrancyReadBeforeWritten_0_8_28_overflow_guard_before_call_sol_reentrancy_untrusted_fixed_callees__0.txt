@@ -1,6 +1,6 @@
 Reentrancy in Copy.create(uint256) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/overflow_guard_before_call.sol#35-39):
 	External calls:
-	- require(bool)(token.transferFrom(msg.sender,address(this),n)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/overflow_guard_before_call.sol#37)
+	- require(bool)(token.transferFrom(msg.sender,address(this),n)) (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/overflow_guard_before_call.sol#37) [token call]
 	State variables written after the call(s):
 	- supply = current + n (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/overflow_guard_before_call.sol#38)
 	Copy.supply (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/overflow_guard_before_call.sol#32) can be used in cross function reentrancies:
