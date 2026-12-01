@@ -1105,6 +1105,11 @@ ALL_TESTS = [
     ),
     Test(
         all_detectors.UnprotectedUpgradeable,
+        "UUPSOnlyProxy.sol",
+        "0.5.16",
+    ),
+    Test(
+        all_detectors.UnprotectedUpgradeable,
         "Buggy.sol",
         "0.6.11",
     ),
