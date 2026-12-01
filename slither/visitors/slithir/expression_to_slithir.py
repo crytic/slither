@@ -388,7 +388,7 @@ def _children(expression: Expression) -> list[Expression | None]:
     match node:
         case TupleExpression() | BinaryOperation() | ConditionalExpression():
             return list(node.expressions)
-        case UnaryOperation() | MemberAccess():
+        case UnaryOperation() | MemberAccess() | TypeConversionExpression():
             return [node.expression]
         case IndexAccess():
             return [node.expression_left, node.expression_right]
@@ -402,8 +402,6 @@ def _children(expression: Expression) -> list[Expression | None]:
             | NewArray()
             | NewContract()
             | NewElementaryType()
-            # The operand of a conversion is not looked into (as before)
-            | TypeConversionExpression()
         ):
             return []
         case _:
