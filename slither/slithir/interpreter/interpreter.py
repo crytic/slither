@@ -467,9 +467,10 @@ class Interpreter:
                 entries[selector_of(function.name, types)] = function
         for var in contract.state_variables:
             if var.visibility == "public":
-                # a public variable can implement an interface function
+                # A public variable implements an interface function, or overrides a function
+                # of a base contract (a variable cannot be overridden)
                 params, _ = getter_types(var)
-                entries.setdefault(selector_of(name_of(var), params), var)
+                entries[selector_of(name_of(var), params)] = var
         self._entry_points[contract] = entries
         return entries
 
