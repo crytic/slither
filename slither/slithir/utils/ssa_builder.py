@@ -67,6 +67,7 @@ from slither.core.cfg.node import Node, NodeType
 from slither.utils.utils import unroll
 from slither.core.dominators.utils import compute_dominance, reverse_postorder
 from slither.core.cfg.scope import Scope
+from slither.core.declarations.binding import CallKind, call_of
 from slither.core.declarations.function import Function
 from slither.core.declarations.modifier import Modifier
 from slither.core.variables.local_variable import LocalVariable
@@ -201,11 +202,13 @@ def may_modify_state(ir: Operation) -> bool:
     return isinstance(ir, (InternalCall, HighLevelCall, InternalDynamicCall, LowLevelCall))
 
 
-def _call_target(ir: Operation) -> Function | None:
-    """The function an internal call runs; None for the other calls, which may reenter"""
-    if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-        return ir.function
-    return None
+def _call_target(binding: Function, ir: Operation) -> Function | None:
+    """The function an internal call of binding runs; None for the other calls, which may
+    reenter (a library call among them)"""
+    call = call_of(binding, ir)
+    if call is None or call.kind is not CallKind.INTERNAL:
+        return None
+    return call.inline_callee
 
 
 @dataclass(frozen=True)
@@ -581,7 +584,7 @@ class SSABuilder:
             events += self._definition_events(node, position, ir, aliases)
             if may_modify_state(ir):
                 events.append(("call", "", position))
-                self._call_targets[(node, position)] = _call_target(ir)
+                self._call_targets[(node, position)] = _call_target(self._function, ir)
             self._alias_transfer(ir, aliases, (node, position))
         if node.type is NodeType.PLACEHOLDER:
             # The body of the modified function runs here and may write any state variable
