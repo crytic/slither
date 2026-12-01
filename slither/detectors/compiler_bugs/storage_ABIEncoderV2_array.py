@@ -2,25 +2,62 @@
 Module detecting ABIEncoderV2 array bug
 """
 
+from typing import Any
+
 from slither.detectors.abstract_detector import (
     AbstractDetector,
     DetectorClassification,
     make_solc_versions,
     DETECTOR_INFO,
 )
-from slither.core.solidity_types import ArrayType
-from slither.core.solidity_types import UserDefinedType
-from slither.core.variables.local_variable import LocalVariable
+from slither.core.solidity_types import ArrayType, StructureType
 from slither.core.variables.state_variable import StateVariable
-from slither.slithir.operations import SolidityCall
+from slither.core.variables.variable import Variable
+from slither.slithir.operations import EventCall, HighLevelCall, LibraryCall, SolidityCall
+from slither.slithir.operations.operation import Operation
 from slither.core.declarations.solidity_variables import SolidityFunction
-from slither.slithir.operations import EventCall
-from slither.slithir.operations import HighLevelCall
 from slither.utils.utils import unroll
 from slither.core.cfg.node import Node
 from slither.core.declarations.contract import Contract
 from slither.core.declarations.function import Function
 from slither.utils.output import Output
+
+_ABI_ENCODE = [
+    SolidityFunction("abi.encode()"),
+    SolidityFunction("abi.encodeWithSelector()"),
+    SolidityFunction("abi.encodeWithSignature()"),
+    SolidityFunction("abi.encodeCall()"),
+]
+
+
+def _encoded_arguments(ir: Operation) -> list[Any]:
+    """The arguments ir ABI-encodes: those of abi.encode*, of an event, of an external call.
+    A storage parameter of a library receives the slot of its argument, which is not encoded."""
+    if isinstance(ir, SolidityCall):
+        return ir.arguments if ir.function in _ABI_ENCODE else []
+    if isinstance(ir, LibraryCall) and ir.called_function is not None:
+        parameters = ir.called_function.parameters
+        return [
+            arg
+            for i, arg in enumerate(ir.arguments)
+            if i >= len(parameters) or parameters[i].location != "storage"
+        ]
+    if isinstance(ir, (EventCall, HighLevelCall)):
+        return ir.arguments
+    return []
+
+
+def _is_vulnerable_storage_array(arg: object) -> bool:
+    """A storage array of structs or of statically-sized arrays (bugs.json:
+    ABIEncoderV2StorageArrayWithMultiSlotElement)"""
+    if not isinstance(arg, Variable) or not isinstance(arg.type, ArrayType):
+        return False
+    if not (isinstance(arg, StateVariable) or arg.is_storage_pointer):
+        return False
+    element = arg.type.type
+    return isinstance(element, StructureType) or (
+        isinstance(element, ArrayType) and element.is_fixed_array
+    )
 
 
 class ABIEncoderV2Array(AbstractDetector):
@@ -57,7 +94,7 @@ contract A {
 
     WIKI_RECOMMENDATION = "Use a compiler >= `0.5.10`."
 
-    VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 7, 25) + make_solc_versions(5, 0, 9)
+    VULNERABLE_SOLC_VERSIONS = make_solc_versions(4, 16, 25) + make_solc_versions(5, 0, 9)
 
     @staticmethod
     def _detect_storage_abiencoderv2_arrays(
@@ -74,35 +111,13 @@ contract A {
         # Loop for each function and modifier.
 
         for function in contract.functions_and_modifiers_declared:
-            # Loop every node, looking for storage-allocated array of arrays/structs
-            # in arguments to abi.encode, events or external calls
             for node in function.nodes:
-                for ir in node.irs:
-                    # Call to abi.encode()
-                    if (
-                        (
-                            isinstance(ir, SolidityCall)
-                            and ir.function == SolidityFunction("abi.encode()")
-                        )
-                        or
-                        # Call to emit event
-                        # Call to external function
-                        isinstance(ir, (EventCall, HighLevelCall))
-                    ):
-                        for arg in unroll(ir.arguments):
-                            # Check if arguments are storage allocated arrays of arrays/structs
-                            if (
-                                isinstance(arg.type, ArrayType)
-                                # Storage allocated
-                                and (
-                                    isinstance(arg, StateVariable)
-                                    or (isinstance(arg, LocalVariable) and arg.is_storage)
-                                )
-                                # Array of arrays or structs
-                                and isinstance(arg.type.type, (ArrayType, UserDefinedType))
-                            ):
-                                results.add((function, node))
-                                break
+                if any(
+                    _is_vulnerable_storage_array(arg)
+                    for ir in node.irs
+                    for arg in unroll(_encoded_arguments(ir))
+                ):
+                    results.add((function, node))
 
         # Return the resulting set of tuples
         return results

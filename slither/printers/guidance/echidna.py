@@ -3,6 +3,7 @@ from collections import defaultdict
 from typing import Any, NamedTuple
 
 from slither.analyses.constant_value import fold_initializer, fold_operation
+from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.core.cfg.node import Node
 from slither.core.declarations import Enum, Function, Contract
 from slither.core.declarations.solidity_variables import (
@@ -21,11 +22,11 @@ from slither.slithir.operations import (
     SolidityCall,
     LowLevelCall,
     HighLevelCall,
+    LibraryCall,
     EventCall,
     Send,
     Transfer,
     InternalDynamicCall,
-    InternalCall,
     TypeConversion,
     NewContract,
 )
@@ -138,10 +139,6 @@ def _is_constant(f: Function) -> bool:
             return False
         if isinstance(ir, HighLevelCall) and not _is_constant_high_level_call(ir, f):
             return False
-        if isinstance(ir, InternalCall) and ir.function:
-            # Storage write are not properly handled by all_state_variables_written
-            if any(parameter.is_storage for parameter in ir.function.parameters):
-                return False
     return True
 
 
@@ -289,6 +286,11 @@ def _extract_constants_from_irs(
     for ir in irs:
         if isinstance(ir, Binary):
             _extract_constant_from_binary(ir, all_cst_used, all_cst_used_in_binary)
+        if _is_constant_hash(ir):
+            # keccak256 of constants is a constant (crytic/slither#1512)
+            folded = fold_operation(ir, "bytes32")
+            if folded is not None:
+                all_cst_used.append(ConstantValue(folded.text, "bytes32"))
         if isinstance(ir, TypeConversion):
             if isinstance(ir.variable, Constant):
                 if isinstance(ir.type, TypeAlias):
@@ -310,6 +312,30 @@ def _extract_constants_from_irs(
             )
 
 
+def _is_constant_hash(ir: Operation) -> bool:
+    return (
+        isinstance(ir, SolidityCall)
+        and ir.function.name.startswith("keccak256(")
+        and all(isinstance(argument, Constant) for argument in ir.arguments)
+    )
+
+
+def _analyzed_constants(driver: ValueDriver, function: Function) -> list[ConstantValue]:
+    """The integer constants the value-set analysis proves function's operations compute
+    (`b = a * 7` with a = 3 gives 21)"""
+    found: list[ConstantValue] = []
+    for node in function.nodes:
+        for ir in node.irs_ssa:
+            lvalue = ir.lvalue
+            if lvalue is None or not isinstance(lvalue.type, ElementaryType):
+                continue
+            value = driver.value_after(function, node, ir, lvalue)
+            if value is not None and value.constants is not None and len(value.constants) == 1:
+                (constant,) = value.constants
+                found.append(ConstantValue(str(constant), str(lvalue.type)))
+    return found
+
+
 def _extract_constants(
     contracts: list[Contract],
 ) -> tuple[
@@ -321,7 +347,15 @@ def _extract_constants(
     # contract -> function -> binary_operand -> [ {"value": value, "type": type ]
     ret_cst_used_in_binary: dict[str, dict[str, dict[str, list[ConstantValue]]]] = defaultdict(dict)
     for contract in contracts:
-        for function in contract.functions_entry_points:
+        # The functions initializing the state variables hold the constants of their
+        # initializers (crytic/slither#465)
+        initializers = [
+            f
+            for f in contract.functions
+            if f.is_constructor_variables and f.contract_declarer == contract
+        ]
+        driver = value_analysis(contract.compilation_unit)
+        for function in [*contract.functions_entry_points, *initializers]:
             all_cst_used: list[ConstantValue] = []
             all_cst_used_in_binary: dict[str, list[ConstantValue]] = defaultdict(list)
 
@@ -333,6 +367,7 @@ def _extract_constants(
                 all_cst_used_in_binary,
                 context_explored,
             )
+            all_cst_used += _analyzed_constants(driver, function)
 
             # Note: use a list instead of a set
             # As this is meant to be serialized in JSON, and JSON does not support set
@@ -374,6 +409,13 @@ def _extract_function_relations(
     return ret
 
 
+def _is_external_call(ir: Operation) -> bool:
+    """False for a call to an internal library function, whose code runs in the caller"""
+    if not isinstance(ir, LibraryCall) or ir.called_function is None:
+        return True
+    return ir.called_function.visibility not in ("internal", "private")
+
+
 def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     """
     Detect the functions with external calls
@@ -384,7 +426,11 @@ def _have_external_calls(contracts: list[Contract]) -> dict[str, list[str]]:
     for contract in contracts:
         for function in contract.functions_entry_points:
             calls = function.all_calls()
-            if any(call.is_high_level or call.kind in _LOW_LEVEL for call in calls):
+            if any(
+                call.kind in _LOW_LEVEL
+                or (call.is_high_level and _is_external_call(call.operation))
+                for call in calls
+            ):
                 ret[contract.name].append(_get_name(function))
         if contract.name in ret:
             ret[contract.name] = list(dict.fromkeys(ret[contract.name]))
@@ -400,10 +446,8 @@ def _use_balance(contracts: list[Contract]) -> dict[str, list[str]]:
     ret: dict[str, list[str]] = defaultdict(list)
     for contract in contracts:
         for function in contract.functions_entry_points:
-            for ir in function.all_slithir_operations():
-                if isinstance(ir, SolidityCall) and ir.function == SolidityFunction(
-                    "balance(address)"
-                ):
+            for ir in function.all_solidity_calls():
+                if ir.function == SolidityFunction("balance(address)"):
                     ret[contract.name].append(_get_name(function))
         if contract.name in ret:
             ret[contract.name] = list(dict.fromkeys(ret[contract.name]))

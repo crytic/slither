@@ -20,6 +20,14 @@ contract A {
     assert(bad2_callee());
   }
 
+  /* State change in a function the callee calls is NOT ok */
+  function bad3_callee() public returns (bool) {
+    return bad2_callee();
+  }
+  function bad3() public {
+    assert(bad3_callee());
+  }
+
 
   /* Parameter use is ok */
   function good0(uint256 a) public {

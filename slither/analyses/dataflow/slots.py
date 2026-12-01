@@ -18,8 +18,9 @@ from slither.core.solidity_types import (
     StructureType,
 )
 from slither.analyses.access_path import HashInput
-from slither.analyses.constant_value import folded_constant
+from slither.analyses.constant_value import folded_variable
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.slithir.operations import (
     Assignment,
     Binary,
@@ -216,8 +217,8 @@ def _constant(value: object, function: Function, depth: int) -> int | None:
     if isinstance(value, Constant):
         number = value.value
         return number & _WORD if isinstance(number, int) and not isinstance(number, bool) else None
-    if isinstance(value, StateVariable):
-        folded = folded_constant(value.non_ssa_version)
+    if isinstance(value, (StateVariable, TopLevelVariable)):
+        folded = folded_variable(value)
         return None if folded is None else folded & _WORD
     definitions = _definitions(function).get(value, [])
     if len(definitions) != 1:

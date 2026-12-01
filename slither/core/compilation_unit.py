@@ -84,6 +84,8 @@ class SlitherCompilationUnit(Context):
         self._structures_top_level: list[StructureTopLevel] = []
         self._enums_top_level: list[EnumTopLevel] = []
         self._events_top_level: list[EventTopLevel] = []
+        # The number of names bound to each declaration, by id() (filled by the resolver)
+        self._declaration_uses: dict[int, int] = {}
         self._variables_top_level: list[TopLevelVariable] = []
         self._functions_top_level: list[FunctionTopLevel] = []
         self._using_for_top_level: list[UsingForTopLevel] = []
@@ -311,6 +313,17 @@ class SlitherCompilationUnit(Context):
     @property
     def enums_top_level(self) -> list[EnumTopLevel]:
         return self._enums_top_level
+
+    @property
+    def declaration_uses(self) -> dict[int, int]:
+        """The number of names bound to each declaration, by id() of its object"""
+        return self._declaration_uses
+
+    def uses(self, declaration: object) -> int:
+        """How many names of the source denote declaration (a function, modifier, event,
+        error, ...), as the resolver bound them: calls, emits, reverts, modifier invocations,
+        selectors and function values. 0 for a frontend without the resolver (Vyper)."""
+        return self._declaration_uses.get(id(declaration), 0)
 
     @property
     def events_top_level(self) -> list[EventTopLevel]:

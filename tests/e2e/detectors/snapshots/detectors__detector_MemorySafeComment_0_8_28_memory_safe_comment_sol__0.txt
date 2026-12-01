@@ -1,0 +1,6 @@
+MemorySafeComment.bad0() (tests/e2e/detectors/test_data/memory-safe-comment/0.8.28/memory_safe_comment.sol#4-9) annotates an assembly block memory-safe in a regular comment, which solc ignores:
+	- INLINE ASM (tests/e2e/detectors/test_data/memory-safe-comment/0.8.28/memory_safe_comment.sol#6-8)
+
+MemorySafeComment.bad1() (tests/e2e/detectors/test_data/memory-safe-comment/0.8.28/memory_safe_comment.sol#11-16) annotates an assembly block memory-safe in a regular comment, which solc ignores:
+	- INLINE ASM (tests/e2e/detectors/test_data/memory-safe-comment/0.8.28/memory_safe_comment.sol#13-15)
+

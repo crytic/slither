@@ -5,7 +5,7 @@ Module printing summary of the contract
 import logging
 from typing import Any
 
-from slither.core.declarations import SolidityFunction, Function
+from slither.core.declarations import SolidityFunction
 from slither.core.declarations.function_contract import FunctionContract
 from slither.core.variables.state_variable import StateVariable
 from slither.printers.abstract_printer import AbstractPrinter
@@ -79,43 +79,24 @@ class PrinterHumanSummary(AbstractPrinter):
         logger = logging.getLogger("Detectors")
         logger.setLevel(logging.ERROR)
 
-        checks_optimization = self.slither.detectors_optimization
-        checks_informational = self.slither.detectors_informational
-        checks_low = self.slither.detectors_low
-        checks_medium = self.slither.detectors_medium
-        checks_high = self.slither.detectors_high
-
-        issues_optimization = [c.detect() for c in checks_optimization]
-        issues_optimization = [c for c in issues_optimization if c]
-        issues_optimization = [item for sublist in issues_optimization for item in sublist]
-
-        issues_informational = [c.detect() for c in checks_informational]
-        issues_informational = [c for c in issues_informational if c]
-        issues_informational = [item for sublist in issues_informational for item in sublist]
-
-        issues_low = [c.detect() for c in checks_low]
-        issues_low = [c for c in issues_low if c]
-        issues_low = [item for sublist in issues_low for item in sublist]
-
-        issues_medium = (c.detect() for c in checks_medium)
-        issues_medium = [c for c in issues_medium if c]
-        issues_medium = [item for sublist in issues_medium for item in sublist]
-
-        issues_high = [c.detect() for c in checks_high]
-        issues_high = [c for c in issues_high if c]
-        issues_high = [item for sublist in issues_high for item in sublist]
-
-        all_results = (
-            issues_optimization + issues_informational + issues_low + issues_medium + issues_high
-        )
+        checks = [
+            self.slither.detectors_optimization,
+            self.slither.detectors_informational,
+            self.slither.detectors_low,
+            self.slither.detectors_medium,
+            self.slither.detectors_high,
+        ]
+        issues = [[result for c in impact for result in c.detect()] for impact in checks]
+        optimization, informational, low, medium, high = issues
+        all_results = optimization + informational + low + medium + high
 
         return (
             all_results,
-            len(issues_optimization),
-            len(issues_informational),
-            len(issues_low),
-            len(issues_medium),
-            len(issues_high),
+            len(optimization),
+            len(informational),
+            len(low),
+            len(medium),
+            len(high),
         )
 
     def get_detectors_result(

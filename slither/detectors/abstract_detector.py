@@ -86,6 +86,10 @@ class AbstractDetector:
     # Otherwise, use `solidity` or `vyper`
     LANGUAGE: str | None = None
 
+    # False for an opt-in detector: it runs when named (--detect, --include-detectors,
+    # Slither.register_detector), not with the default detectors
+    DEFAULT: bool = True
+
     # The analyses the detector uses (slither.analyses.manager): they run before it, timed
     # apart. One left out still runs, on first use.
     ANALYSES: tuple[Analysis[Any], ...] = ()

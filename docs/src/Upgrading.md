@@ -264,6 +264,26 @@ format of the taint flows. The JSON has it in `additional_fields.call_path` (`so
 point; `steps`, node elements with a `flow_kind`; `sink`), built with
 `slither.utils.call_path.CallPath`. Their result ids change with the descriptions.
 
+The `backdoor` example detector is no longer registered by default, so `--detect backdoor`
+fails. It stays in `slither.detectors.examples.backdoor` as an example: register it with
+`Slither.register_detector`.
+
+### Printers
+
+- A contract without a constructor that gives its bases constructor arguments
+  (`contract B is A(1) {}`) has an implicit constructor (see [SlithIR](#slithir)). The
+  `constructor-calls` printer lists it with the arguments as its text, and the `constructors` of
+  the `echidna` printer give `B`'s `constructor()` instead of `A`'s.
+- Every `?:`, and each `&&` or `||` whose right operand may revert or has side effects, is
+  control flow (see [SlithIR](#slithir)), so the cyclomatic complexity of functions using them
+  is higher. `human-summary` flags more contracts
+  as complex code, and the complexity of `function-summary` changes.
+
+- `--printer-filter REGEX` keeps the table rows of the printers with a cell matching REGEX, and
+  `--printer-sort` sorts them (`Slither(printer_filter=..., printer_sort=...)`), in the text and
+  the JSON output alike. `modifiers`, `require` and `vars-and-auth` no longer list the functions
+  initializing state variables (`slitherConstructorVariables`).
+
 ### Expressions
 
 The expression tree on nodes and variables (`slither.core.expressions`) is the input of the IR
@@ -323,11 +343,22 @@ node when first read:
 
 - solc JSON targets: standard JSON input, standard JSON output, combined JSON and build-info files
   (see [Usage](./Usage.md#solc-json)).
-- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`, `ecrecover-malleable`.
+- Detectors: `read-only-reentrancy`, `transaction-order-dependence`, `ecrecover`,
+  `ecrecover-malleable`, `memory-safe-comment`; opt-in (`DEFAULT = False`, run when named with
+  `--detect` or `Slither.register_detector`): `arithmetic-before-widening`,
+  `loop-index-overflow` and `unused-declaration`. On the gate projects (solady, v4-core, OpenZeppelin, Aave) neither
+  finds an actionable issue: arithmetic-before-widening reports sums of values bounded by design
+  that the value-set analysis cannot bound (timestamps plus delays, basis points), and
+  loop-index-overflow loops over arrays short by design, and unused-declaration (249 findings on
+  solady, 34 on v4-core, 10 on OpenZeppelin, 77 on Aave) mostly reports Yul function returns,
+  errors whose selectors assembly writes as constants, and the logging events of test libraries.
 - The `slithir` and `slithir-ssa` printers write the MLIR-like
   [SlithIR text format](./api/SlithIR-text.md), which Slither loads back as a `.slithir` target.
 - Vyper 0.4 modules (`initializes`, `uses`, `exports`), the storage layout from the compiler,
   and `@nonreentrant` as a lock.
+- `natspec` on contracts, functions, modifiers, events, errors and state variables: the tags of
+  their NatSpec comment (`slither.core.declarations.natspec.NatSpec`: notice, dev, params,
+  returns, custom tags, ...), None without comment.
 - A dataflow framework, a value-set analysis, a queryable data-flow graph, shared access paths and
   an interprocedural storage pointer analysis (see [Architecture](./api/Architecture.md)).
 - `verify_function_ssa`, an SSA verifier.

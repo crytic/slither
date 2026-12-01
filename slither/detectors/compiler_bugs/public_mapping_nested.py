@@ -18,17 +18,13 @@ from slither.utils.output import Output
 
 def detect_public_nested_mappings(contract: Contract) -> list[StateVariable | Any]:
     """
-    Detect any state variables that are initialized from an immediate function call (prior to constructor run).
+    Detect the public state variables of contract mapping to a struct.
     :param contract: The contract to detect state variable definitions for.
-    :return: A list of all state variables defined in the given contract that meet the specified criteria.
+    :return: The state variables declared in contract that meet these criteria.
     """
     results = []
 
-    for state_variable in contract.variables:
-        # Verify this variable is defined in this contract
-        if state_variable.contract != contract:
-            continue
-
+    for state_variable in contract.state_variables_declared:
         # Verify this is a public mapping
         if state_variable.visibility != "public" or not isinstance(
             state_variable.type, MappingType

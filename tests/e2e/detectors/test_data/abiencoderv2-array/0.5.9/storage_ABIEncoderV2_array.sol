@@ -97,3 +97,64 @@ contract A {
   }
 
 }  
+
+interface IToken {
+  function f() external;
+}
+
+library L {
+  struct T {
+    uint i;
+  }
+
+  function byRef(T[3] storage t) external {
+  }
+}
+
+contract B {
+  enum E { X, Y }
+
+  struct T {
+    uint i;
+  }
+
+  IToken[] tokens;
+  E[] kinds;
+  uint[][] nested;
+  L.T[3] t;
+  T[3] u;
+
+  function tokens_external(IToken[] calldata a) external {
+  }
+
+  function kinds_external(E[] calldata a) external {
+  }
+
+  function nested_external(uint[][] calldata a) external {
+  }
+
+  /* An array of contracts is one slot per element: benign */
+  function good7() public {
+    this.tokens_external(tokens);
+  }
+
+  /* An array of enums is one slot per element: benign */
+  function good8() public {
+    this.kinds_external(kinds);
+  }
+
+  /* Dynamically-sized inner arrays are not affected */
+  function good9() public {
+    this.nested_external(nested);
+  }
+
+  /* A storage parameter of a library receives the slot, nothing is encoded */
+  function good10() public {
+    L.byRef(t);
+  }
+
+  /* Array of structs passed to abi.encodeWithSelector is vulnerable */
+  function bad6() public {
+    bytes memory b = abi.encodeWithSelector(bytes4(0), u);
+  }
+}

@@ -23,7 +23,7 @@ class FunctionIds(AbstractPrinter):
 
         txt = ""
         all_tables = []
-        for contract in self.slither.contracts_derived:
+        for contract in self.compilation_unit.contracts_derived:
             txt += f"\n{contract.name}:\n"
             table = MyPrettyTable(["Name", "ID"])
             for function in contract.functions:

@@ -263,7 +263,7 @@ def choose_detectors(
     detectors = {d.ARGUMENT: d for d in all_detector_classes}
 
     if args.detectors_to_run == "all":
-        detectors_to_run = all_detector_classes
+        detectors_to_run = [d for d in all_detector_classes if d.DEFAULT]
     else:
         detectors_to_run = __include_detectors(
             set(detectors_to_run), args.detectors_to_run, detectors
@@ -481,6 +481,23 @@ def parse_args(
         action="store",
         dest="printers_to_run",
         default=defaults_flag_in_config["printers_to_run"],
+    )
+
+    group_printer.add_argument(
+        "--printer-filter",
+        help="Keep only the table rows of the printers with a cell matching this regex "
+        "(for example a contract or function name)",
+        action="store",
+        dest="printer_filter",
+        default=None,
+    )
+
+    group_printer.add_argument(
+        "--printer-sort",
+        help="Sort the table rows of the printers",
+        action="store_true",
+        dest="printer_sort",
+        default=False,
     )
 
     group_printer.add_argument(

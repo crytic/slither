@@ -93,12 +93,7 @@ Either mark the function as `payable` if it should receive ETH, or remove the
 
     def _uses_msg_value(self, function: Function) -> bool:
         """Returns True if the function directly reads msg.value."""
-        for node in function.nodes:
-            for ir in node.irs:
-                for read in ir.read:
-                    if isinstance(read, SolidityVariableComposed) and read.name == "msg.value":
-                        return True
-        return False
+        return SolidityVariableComposed("msg.value") in function.solidity_variables_read
 
     def _get_entry_point_callers(self, function: Function) -> tuple[list[Function], list[Function]]:
         """

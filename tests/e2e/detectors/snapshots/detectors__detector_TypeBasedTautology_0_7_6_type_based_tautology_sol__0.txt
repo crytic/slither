@@ -1,5 +1,11 @@
+A.h(uint8) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#13-15) contains a tautology or contradiction:
+	- (y == 300) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#14)
+
 A.g(uint8) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#9-11) contains a tautology or contradiction:
 	- (y < 512) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#10)
+
+A.i(int8) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#17-19) contains a tautology or contradiction:
+	- (y != - 200) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#18)
 
 A.f(uint256) (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#2-7) contains a tautology or contradiction:
 	- x >= 0 (tests/e2e/detectors/test_data/tautology/0.7.6/type_based_tautology.sol#3)

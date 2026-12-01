@@ -1210,17 +1210,21 @@ def _error(error: CustomError) -> str:
     return f"{DIALECT}error @{quote_name(error.name)}{params}"
 
 
+def _constant_value(variable: StateVariable | TopLevelVariable) -> list[str]:
+    """The value attribute of an integer constant, which analyses fold (storage slots of
+    assembly, bounds)"""
+    from slither.analyses.constant_value import folded_constant
+
+    value = folded_constant(variable)
+    return [f"value = {value}"] if value is not None and value >= 0 else []
+
+
 def _state_variable(variable: StateVariable) -> str:
     name = quote_name(variable.name or "")
     attributes = [f"visibility = {variable.visibility}"]
     if variable.is_constant:
         attributes.append("constant")
-        from slither.analyses.constant_value import folded_constant
-
-        # The value of an integer constant, which analyses fold (storage slots of assembly)
-        value = folded_constant(variable)
-        if value is not None and value >= 0:
-            attributes.append(f"value = {value}")
+        attributes += _constant_value(variable)
     if variable.is_immutable:
         attributes.append("immutable")
     if variable.location not in (None, "default"):
@@ -1290,7 +1294,7 @@ def _top_level_declarations(compilation_unit: SlitherCompilationUnit) -> list[st
     )
     for variable in compilation_unit.variables_top_level:
         text = f"{DIALECT}const @{quote_name(text_name(variable))} : {format_type(variable.type)}"
-        lines.append(text + attribute_dict(_real_name(variable)))
+        lines.append(text + attribute_dict(_real_name(variable) + _constant_value(variable)))
     for directive in compilation_unit.using_for_top_level:
         lines += _using_for(directive)
     return lines

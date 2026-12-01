@@ -55,13 +55,7 @@ from slither.slithir.operations import (
     TypeConversion,
 )
 from slither.slithir.operations.operation import Operation
-from slither.slithir.utils.ssa_form import (
-    BlockParameter,
-    SSALinks,
-    SSAResult,
-    SSAStep,
-    ssa_sequence,
-)
+from slither.slithir.utils.ssa_form import BlockParameter, SSALinks, SSAResult, SSAStep
 from slither.slithir.variables import Constant, ReferenceVariable, StateIRVariable
 from slither.utils.output import Output
 from slither.core.declarations.binding import inline_callee
@@ -108,20 +102,21 @@ class _Recovered:
 
     @staticmethod
     def _copies(function: Function, sources: set[Variable]) -> set[Variable]:
-        changed = True
-        while changed:
-            changed = False
-            links = function.ssa_links
-            for node in function.nodes:
-                for ir in ssa_sequence(node, links):
-                    copied = _copied_values(ir, links)
-                    if any(v in sources for v in copied) and isinstance(
-                        ir, (OperationWithLValue, BlockParameter, SSAResult)
-                    ):
-                        lvalue = ir.lvalue
-                        if lvalue is not None and lvalue not in sources:
-                            sources.add(lvalue)
-                            changed = True
+        links = function.ssa_links
+        worklist = list(sources)
+        while worklist:
+            value = worklist.pop()
+            for step in function.ssa_uses(value):
+                if not isinstance(step, (OperationWithLValue, BlockParameter, SSAResult)):
+                    continue
+                lvalue = step.lvalue
+                if (
+                    lvalue is not None
+                    and lvalue not in sources
+                    and value in _copied_values(step, links)
+                ):
+                    sources.add(lvalue)
+                    worklist.append(lvalue)
         return sources
 
 

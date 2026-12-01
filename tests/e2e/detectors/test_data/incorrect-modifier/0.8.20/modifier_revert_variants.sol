@@ -61,4 +61,30 @@ contract C {
     function f3() external okCustomError     returns (uint256) { return 3; }
     function f4() external okCustomErrorArgs returns (uint256) { return 4; }
     function f5() external brokenNoReturn    returns (uint256) { return 5; }
+
+    // A Yul revert ends the call: no default value is returned (solady's nonReentrant)
+    modifier yulRevertGood(uint256 x) {
+        assembly {
+            if iszero(x) { revert(0, 0) }
+        }
+        _;
+    }
+
+    // A Yul return ends the call with its own data (solady's receiverFallback)
+    modifier yulReturnGood(uint256 x) {
+        assembly {
+            if iszero(x) { return(0, 0) }
+        }
+        _;
+    }
+
+    // A Yul block that does not end the call
+    modifier yulNoResult(uint256 x) {
+        assembly {
+            if iszero(x) { x := 1 }
+        }
+        if (x == 2) {
+            _;
+        }
+    }
 }

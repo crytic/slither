@@ -30,6 +30,7 @@ from slither.core.declarations.solidity_variables import SolidityCustomRevert
 from slither.core.declarations.function import Function
 from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.state_variable import StateVariable
+from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable, non_ssa
 from slither.slithir.operations import (
     Assignment,
@@ -547,8 +548,9 @@ def type_bounds(type_: object) -> tuple[int, int] | None:
     return 0, (1 << bits) - 1
 
 
-def state_constant(var: StateVariable) -> AbstractValue | None:
-    """The value of a `constant` state variable of integer or address type, if it folds."""
+def state_constant(var: StateVariable | TopLevelVariable) -> AbstractValue | None:
+    """The value of a `constant` state or file-level variable of integer or address type, if it
+    folds."""
     bounds = type_bounds(var.type)
     value = folded_constant(var)
     if bounds is None or value is None or not bounds[0] <= value <= bounds[1]:

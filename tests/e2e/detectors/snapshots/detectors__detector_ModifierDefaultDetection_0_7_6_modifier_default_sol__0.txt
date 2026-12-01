@@ -4,3 +4,5 @@ Modifier Test.requireAssertNoResult() (tests/e2e/detectors/test_data/incorrect-m
 
 Modifier Test.noResult() (tests/e2e/detectors/test_data/incorrect-modifier/0.7.6/modifier_default.sol#2-6) does not always execute _; or revert
 
+Modifier Test.earlyReturnNoResult(bool) (tests/e2e/detectors/test_data/incorrect-modifier/0.7.6/modifier_default.sol#59-64) does not always execute _; or revert
+

@@ -106,4 +106,10 @@ function good2() internal {
                0,
                "");
 }
+// One ticket per iteration: several tickets in the same transaction
+function bad5(uint256 n) external {
+     for (uint256 i = 0; i < n; i++) {
+          good2();
+     }
+}
 }
