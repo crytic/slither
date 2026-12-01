@@ -86,11 +86,12 @@ class SlitherCompilationUnit(Context):
         self._custom_errors: list[CustomErrorTopLevel] = []
         self._type_aliases: dict[str, TypeAliasTopLevel] = {}
 
-        self._all_functions: set[Function] = set()
-        self._all_modifiers: set[Modifier] = set()
+        # Insertion ordered: a set would order them by address, which changes between runs
+        self._all_functions: dict[Function, None] = {}
+        self._all_modifiers: dict[Modifier, None] = {}
 
         # Memoize
-        self._all_state_variables: set[StateVariable] | None = None
+        self._all_state_variables: dict[StateVariable, None] | None = None
 
         self._persistent_storage_layouts: dict[str, dict[str, tuple[int, int]]] = {}
         self._transient_storage_layouts: dict[str, dict[str, tuple[int, int]]] = {}
@@ -239,14 +240,14 @@ class SlitherCompilationUnit(Context):
         return list(self._all_functions)
 
     def add_function(self, func: Function) -> None:
-        self._all_functions.add(func)
+        self._all_functions[func] = None
 
     @property
     def modifiers(self) -> list[Modifier]:
         return list(self._all_modifiers)
 
     def add_modifier(self, modif: Modifier) -> None:
-        self._all_modifiers.add(modif)
+        self._all_modifiers[modif] = None
 
     @property
     def functions_and_modifiers(self) -> list[Function]:
@@ -273,7 +274,7 @@ class SlitherCompilationUnit(Context):
         if self._all_state_variables is None:
             state_variabless = [c.state_variables for c in self.contracts]
             state_variables = [item for sublist in state_variabless for item in sublist]
-            self._all_state_variables = set(state_variables)
+            self._all_state_variables = dict.fromkeys(state_variables)
         return list(self._all_state_variables)
 
     # endregion

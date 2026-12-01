@@ -136,6 +136,41 @@ contract Left is Base {}
 contract Right is Base {}
 """
 
+# Copies of one call site (delegate, inherited by A, B and C) tie on source location, and each
+# reaches its own override of clock(): the flow printed went through the copy first in the
+# order of objects hashed by address (OpenZeppelin Checkpoints._insert: which mock's clock()
+# was shown changed with the allocator)
+TIED_CALL_SITES = """
+pragma solidity 0.8.30;
+library Points {
+    struct P { uint48 key; uint208 value; }
+    function push(P[] storage self, uint48 key, uint208 value) internal {
+        uint256 n = self.length;
+        if (n > 0) {
+            P storage last = self[n - 1];
+            require(last.key <= key);
+            if (last.key == key) { last.value = value; return; }
+        }
+        self.push(P(key, value));
+    }
+}
+contract Votes {
+    using Points for Points.P[];
+    mapping(address => Points.P[]) internal points;
+    function clock() public view virtual returns (uint48) { return uint48(block.number); }
+    function delegate(address to) external { points[msg.sender].push(clock(), uint208(uint160(to))); }
+}
+contract A is Votes {
+    function clock() public view override returns (uint48) { return uint48(block.timestamp); }
+}
+contract B is Votes {
+    function clock() public view override returns (uint48) { return uint48(block.timestamp + 1); }
+}
+contract C is Votes {
+    function clock() public view override returns (uint48) { return uint48(block.timestamp * 2); }
+}
+"""
+
 DETECTORS = ",".join(
     [
         "reentrancy-eth",
@@ -155,10 +190,20 @@ DETECTORS = ",".join(
 )
 
 
-def _run(target: Path, solc: str, seed: str, out: Path) -> bytes:
+def _run(
+    target: Path, solc: str, seed: str, out: Path, allocator: str = "", padding: int = 0
+) -> bytes:
+    """Run Slither on target with the hash seed; allocator (PYTHONMALLOC) and padding (objects
+    allocated first) move the addresses of the objects Slither creates."""
     env = {**os.environ, "PYTHONHASHSEED": seed}
-    command = [sys.executable, "-m", "slither", str(target), "--solc", solc]
-    command += ["--detect", DETECTORS, "--json", str(out)]
+    if allocator:
+        env["PYTHONMALLOC"] = allocator
+    arguments = [str(target), "--solc", solc, "--detect", DETECTORS, "--json", str(out)]
+    script = (
+        f"import runpy, sys; padding = [object() for _ in range({padding})]; "
+        f"sys.argv = ['slither', *{arguments!r}]; runpy.run_module('slither', run_name='__main__')"
+    )
+    command = [sys.executable, "-c", script]
     subprocess.run(command, env=env, cwd=target.parent, capture_output=True, check=False)
     return out.read_bytes()
 
@@ -179,3 +224,23 @@ def test_json_output_is_independent_of_hash_seed(
     assert len(outputs) == 1
     if source is FLOWS:
         assert b'"flow_kind"' in next(iter(outputs))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [SOURCE, TIED_NODE_IDS, OVERLOADED_WRITERS, FLOWS, TIED_CALL_SITES],
+    ids=["vault", "tied-node-ids", "overloaded-writers", "flows", "tied-call-sites"],
+)
+def test_json_output_is_independent_of_addresses(
+    tmp_path: Path, solc_binary_path, source: str
+) -> None:
+    """Objects hashed by identity are ordered by their address: the allocator moves them"""
+    target = tmp_path / "target.sol"
+    target.write_text(source)
+    solc = solc_binary_path("0.8.30")
+    runs = [(a, p) for a in ("", "malloc", "pymalloc_debug") for p in (0, 1001, 100003)]
+    outputs = {
+        _run(target, solc, "0", tmp_path / f"{a or 'default'}-{p}.json", a, p) for a, p in runs
+    }
+    assert all(b'"success": true' in output for output in outputs)
+    assert len(outputs) == 1

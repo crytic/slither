@@ -34,6 +34,7 @@ from slither.analyses.dataflow import def_use
 from slither.analyses.dataflow.ssa import parameter_versions
 from slither.analyses.storage_pointer import points_to_paths
 from slither.analyses.storage_pointer.domain import map_keys
+from slither.core.source_mapping.source_mapping import Source
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function, FunctionContract
 from slither.core.declarations.solidity_variables import SolidityVariable
@@ -215,7 +216,8 @@ class _Witness:
             return cached
         # A cycle (recursion, a value read in its own loop) adds no source
         self._contains[key] = False
-        result = any(self._dep_contains(function, dep) for dep in self._raw(function, value))
+        deps = sorted(self._raw(function, value), key=_dependency_key)
+        result = any(self._dep_contains(function, dep) for dep in deps)
         self._contains[key] = result
         return result
 
@@ -249,7 +251,9 @@ class _Witness:
         if not self.rules.expand_parameters:
             # Reported call sites first; the callers between them and function follow
             sites = [s for s in sites if s[0] in self.call_sites] or sites
-        return sorted(sites, key=lambda s: _location(s[0]))
+        # The copies of one call site, one per contract inheriting the caller, share its
+        # location: the contract orders them
+        return sorted(sites, key=lambda s: (_location(s[0]), _contract_key(s[0].function)))
 
     def _storage(self, function: Function) -> ContractTable | None:
         if not self.rules.resolve_storage or not isinstance(function, FunctionContract):
@@ -388,9 +392,10 @@ class _Witness:
         storage = self._storage(function)
         if storage is None or value is None:
             return None
-        reads = [d for d in self._raw(function, value) if isinstance(d, StorageRead)]
+        raw = sorted(self._raw(function, value), key=_dependency_key)
+        reads = [d for d in raw if isinstance(d, StorageRead)]
         paths = _read_paths(function, value, sload) or [m.path for m in reads]
-        for writer in sorted(storage.storage.writers, key=_function_location):
+        for writer in sorted(storage.storage.writers, key=_function_key):
             for stored, node in _writes(writer, paths):
                 if self._is_source(stored):
                     return [FlowStep("source", node), FlowStep("store", node)], stored
@@ -494,6 +499,32 @@ def _function_location(function: Function) -> tuple[str, int, str]:
     if source is None:
         return ("", 0, function.canonical_name)
     return (source.filename.relative, source.start, function.canonical_name)
+
+
+def _contract_key(function: Function) -> tuple[str, str]:
+    """The contract a copy of a function belongs to, then the contract declaring it."""
+    if isinstance(function, FunctionContract):
+        return (function.contract.name, function.contract_declarer.name)
+    return ("", "")
+
+
+def _function_key(function: Function) -> "_FunctionKey":
+    """Orders functions by their declaration, then their copies by contract."""
+    return (_function_location(function), _contract_key(function))
+
+
+_FunctionKey = tuple[tuple[str, int, str], tuple[str, str]]
+_NO_FUNCTION: _FunctionKey = (("", 0, ""), ("", ""))
+
+
+def _dependency_key(value: object) -> tuple[str, str, _FunctionKey, int]:
+    """Orders dependencies by what they denote (kind, name, owning function, position), not by
+    their address: the walk follows the first one leading to a source."""
+    owner = getattr(value, "function", None)
+    owner_key = _function_key(owner) if isinstance(owner, Function) else _NO_FUNCTION
+    source = getattr(value, "source_mapping", None)
+    start = source.start if isinstance(source, Source) else -1
+    return (type(value).__name__, str(value), owner_key, start)
 
 
 def _collapse(path: list[FlowStep]) -> list[FlowStep]:
