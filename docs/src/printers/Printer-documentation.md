@@ -85,7 +85,6 @@ To convert the file to svg:
 dot function.dot -Tsvg -o function.sol.png
 ```
 
-
 ## PDG
 
 Export the program dependence graph of each function: its CFG nodes, labeled with their source,
@@ -99,6 +98,7 @@ whether the target runs (from post-dominance).
 One dot file per function, `Contract-function(args).pdg.dot`; with `--json`, the printer's
 `additional_fields.graphs` has, per function, its `nodes` (`id`, `type`, `source`), its `data`
 edges (`from`, `to`, the SSA `value` and its `variable`) and its `control` edges (`from`, `to`).
+
 ## Contract Summary
 
 Output a quick summary of the contract.
