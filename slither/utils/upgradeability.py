@@ -111,7 +111,7 @@ def compare(
         modified_calls = [
             func
             for func in new_modified_functions
-            if func in [ir.function for ir in function.internal_calls]
+            if func in [c.target for c in function.calls if c.kind is CallKind.INTERNAL]
         ]
         tainted_vars = [
             var

@@ -1,5 +1,6 @@
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
+from slither.core.declarations.binding import inline_callee
 from slither.core.solidity_types import ElementaryType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -67,6 +68,7 @@ def _record_write(
 
 
 def _handle_ir(
+    binding: Function,
     ir: Operation,
     written: dict[Variable, Node],
     ret: list[tuple[Variable, Node, Node]],
@@ -75,9 +77,10 @@ def _handle_ir(
         _remove_states(written)
 
     if isinstance(ir, InternalCall):
-        if not ir.function:
+        callee = inline_callee(binding, ir)
+        if callee is None:
             return
-        _handle_internal_call(ir.function, written)
+        _handle_internal_call(callee, written)
 
     for read in ir.read:
         _forget_if_read(read, written)
@@ -86,6 +89,7 @@ def _handle_ir(
 
 
 def _detect_write_after_write(
+    binding: Function,
     node: Node,
     explored: set[Node],
     written: dict[Variable, Node],
@@ -102,12 +106,12 @@ def _detect_write_after_write(
     # To do better, we could filter out if the variable is init to zero
     if node.type != NodeType.VARIABLE:
         for ir in node.irs:
-            _handle_ir(ir, written, ret)
+            _handle_ir(binding, ir, written, ret)
 
     if len(node.sons) > 1:
         written = {}
     for son in node.sons:
-        _detect_write_after_write(son, explored, dict(written), ret)
+        _detect_write_after_write(binding, son, explored, dict(written), ret)
 
 
 class WriteAfterWrite(AbstractDetector):
@@ -144,7 +148,7 @@ class WriteAfterWrite(AbstractDetector):
         for function in contract.functions:
             if function.entry_point:
                 ret: list[tuple[Variable, Node, Node]] = []
-                _detect_write_after_write(function.entry_point, set(), {}, ret)
+                _detect_write_after_write(function, function.entry_point, set(), {}, ret)
                 for var, node1, node2 in ret:
                     info: DETECTOR_INFO = [
                         var,

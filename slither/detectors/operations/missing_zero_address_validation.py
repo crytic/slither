@@ -23,6 +23,7 @@ from slither.analyses.dataflow.value_analysis import ValueDriver, value_analysis
 from slither.analyses.dataflow.values import AbstractValue, Nullness
 from slither.core.cfg.node import Node
 from slither.core.declarations import Function
+from slither.core.declarations.binding import inline_callee
 from slither.core.solidity_types import ElementaryType, ContractType
 from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.variable import Variable, non_ssa
@@ -100,13 +101,14 @@ class _Sinks:
         if isinstance(ir, (Send, Transfer, LowLevelCall)):
             value = driver.value_before(function, node, ir, ir.destination)
             return [(ir.destination, value, ())]
-        if isinstance(ir, InternalCall) and isinstance(ir.function, Function):
-            if _reported_on_its_own(ir.function):
+        callee = inline_callee(function, ir) if isinstance(ir, InternalCall) else None
+        if isinstance(ir, InternalCall) and callee is not None:
+            if _reported_on_its_own(callee):
                 return []
             arguments = ir.arguments
             return [
                 (arguments[index], driver.value_before(function, node, ir, arguments[index]), inner)
-                for index, inner in sorted(self.parameters(ir.function).items())
+                for index, inner in sorted(self.parameters(callee).items())
                 if index < len(arguments)
             ]
         return []

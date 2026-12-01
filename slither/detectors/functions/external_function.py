@@ -2,6 +2,7 @@ from typing import Any
 
 from slither.core.compilation_unit import SlitherCompilationUnit
 from slither.core.declarations import Function, FunctionContract, Contract
+from slither.core.declarations.binding import CallKind
 from slither.core.solidity_types.array_type import ArrayType
 from slither.core.solidity_types.user_defined_type import StructureType
 from slither.core.variables.variable import Variable
@@ -58,10 +59,10 @@ class ExternalFunction(AbstractDetector):
     def detect_functions_called(contract: Contract) -> list[Function]:
         """The functions called internally by the functions reachable in contract"""
         return [
-            internal_call.function
+            call.target
             for func in contract.all_functions_called
-            for internal_call in func.internal_calls
-            if internal_call.function is not None
+            for call in func.calls
+            if call.kind is CallKind.INTERNAL and isinstance(call.target, Function)
         ]
 
     @staticmethod
