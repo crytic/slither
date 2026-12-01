@@ -139,7 +139,7 @@ def _tail(data: bytes, t: Type, base: int, pointer: int) -> int:
     `base`) is at `pointer` starts, once checked."""
     end = len(data)
     relative = _load(data, pointer)
-    if not _signed(relative) < _signed(end - base - (_WORD - 1)):
+    if not _signed(relative) < _signed(end - base - (_tail_size(t) - 1)):
         raise Revert(b"", f"calldata offset {relative} past the end of the data")
     address = (base + relative) % _MODULUS
     if _has_length(unalias(t)):
@@ -150,6 +150,19 @@ def _tail(data: bytes, t: Type, base: int, pointer: int) -> int:
         if _signed(items) > _signed(end - length * _stride(unalias(t))):
             raise Revert(b"", "calldata array runs past the end of the data")
     return address
+
+
+def _tail_size(t: Type) -> int:
+    """solc's calldataEncodedTailSize: the bytes the head of a dynamically encoded item takes
+    where its offset points (its length, or the heads of its items or members)."""
+    t = unalias(t)
+    if _has_length(t):
+        return _WORD
+    if isinstance(t, ArrayType):
+        return (fixed_length(t) or 0) * _head_size(t.type)
+    struct = struct_of(t)
+    assert struct is not None
+    return sum(_head_size(member_type) for _, member_type in struct_members(struct))
 
 
 def _item(data: bytes, t: Type, base: int, pointer: int) -> Value:
