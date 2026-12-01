@@ -1,0 +1,9 @@
+Reentrancy in Namespaced.bump() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/namespaced_storage.sol#47-51):
+	External calls:
+	- hook.hook() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/namespaced_storage.sol#49)
+	State variables written after the call(s):
+	- _rewards().index = index + 1 (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/namespaced_storage.sol#50)
+	slot(53935347584410225784539355033576037997204320375263959115917575691164571721728) can be used in cross function reentrancies:
+	- Namespaced.bump() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/namespaced_storage.sol#47-51)
+	- Namespaced.claim() (tests/e2e/detectors/test_data/reentrancy-no-eth/0.8.28/namespaced_storage.sol#41-45)
+

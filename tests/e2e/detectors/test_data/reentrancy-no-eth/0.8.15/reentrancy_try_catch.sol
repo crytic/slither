@@ -55,4 +55,8 @@ contract TryCatchReentrancy {
         } catch {
         }
     }
+
+    function deposit() external payable {
+        balances[msg.sender] += msg.value;
+    }
 }

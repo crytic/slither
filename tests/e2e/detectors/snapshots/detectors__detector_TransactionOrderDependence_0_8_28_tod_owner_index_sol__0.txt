@@ -1,0 +1,7 @@
+Transaction order dependence in IndexClub.pay(address) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_index.sol#52-54):
+	Ether transfers:
+	- to.transfer(limit) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_index.sol#53)
+	depend on state variables that other users can write first:
+	- limit, written by:
+		- IndexClub.setLimit(uint256) (tests/e2e/detectors/test_data/transaction-order-dependence/0.8.28/tod_owner_index.sol#48-50)
+
