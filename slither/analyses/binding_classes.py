@@ -30,7 +30,7 @@ from dataclasses import dataclass
 from slither.analyses.manager import Analysis
 from slither.analyses.storage_pointer.solver import strongly_connected_components
 from slither.core.compilation_unit import SlitherCompilationUnit
-from slither.core.declarations.dispatch import DispatchSite, declaration_of
+from slither.core.declarations.dispatch import DispatchSite
 from slither.core.declarations.function import Function
 from slither.core.declarations.function_contract import FunctionContract
 from slither.slithir.operations import HighLevelCall, InternalCall, ResultKind
@@ -132,7 +132,7 @@ def _transitive[T](
 
 
 def _declaration(function: Function) -> Function:
-    return declaration_of(function) if isinstance(function, FunctionContract) else function
+    return function.function if isinstance(function, FunctionContract) else function
 
 
 def _resolutions(function: Function) -> Iterable[Resolution]:
@@ -142,14 +142,14 @@ def _resolutions(function: Function) -> Iterable[Resolution]:
         for ir in node.irs:
             if isinstance(ir, InternalCall) and isinstance(ir.function, FunctionContract):
                 if ir.dispatch is not None:
-                    yield ir.dispatch, declaration_of(ir.function)
+                    yield ir.dispatch, ir.function.function
             elif isinstance(ir, HighLevelCall) and ir.dispatch is not None:
                 target = ir.called_function
                 if isinstance(target, FunctionContract):
-                    yield ir.dispatch, declaration_of(target)
+                    yield ir.dispatch, target.function
         for value, site in node.dispatch_sites.items():
             if site is not None and isinstance(value, FunctionContract):
-                yield site, declaration_of(value)
+                yield site, value.function
 
 
 def _own_alias_facts(function: Function) -> Iterable[AliasFact]:
