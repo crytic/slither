@@ -34,7 +34,9 @@ from slither.core.declarations.structure_top_level import StructureTopLevel
 from slither.core.dominators.utils import compute_dominance_frontier, compute_dominators
 from slither.core.scope.scope import FileScope
 from slither.core.slither_core import SlitherCore
+from slither.core.expressions.expression import Expression
 from slither.core.expressions.literal import Literal
+from slither.core.expressions.type_conversion import TypeConversion as TypeConversionExpression
 from slither.core.solidity_types import ElementaryType, UserDefinedType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.type_alias import TypeAliasContract, TypeAliasTopLevel
@@ -69,6 +71,15 @@ _CONSTRUCTOR_VARIABLES = {
     FunctionKind.CONSTRUCTOR_CONSTANT_VARIABLES,
 }
 _LANGUAGES = {"solidity": "solc", "vyper": "vyper"}
+
+
+def _value_expression(value: int, variable_type: Type | None) -> Expression:
+    """The initializer of a constant with a value attribute, the uint256 bits of its value
+    (see printer._constant_value): `int256 constant X` with value 2**255 is type(int256).min"""
+    literal = Literal(str(value), ElementaryType("uint256"))
+    if variable_type is None:
+        return literal
+    return TypeConversionExpression(literal, variable_type)
 
 
 def _share_sources(copy: Function, original: Function) -> None:
@@ -341,7 +352,7 @@ class CompilationUnitBuilder:
             variable.set_type(self.symbols.solidity_type(constant.type))
             variable.is_constant = True
             if constant.value is not None:
-                variable.expression = Literal(str(constant.value), ElementaryType("uint256"))
+                variable.expression = _value_expression(constant.value, variable.type)
             self._locate(variable, constant.line)
             self.symbols.declare(
                 self.symbols.top_level_variables, constant.name, variable, constant.line
@@ -387,7 +398,7 @@ class CompilationUnitBuilder:
             variable.visibility = Visibility(declaration.visibility)
             variable.is_constant = "constant" in declaration.flags
             if declaration.value is not None:
-                variable.expression = Literal(str(declaration.value), ElementaryType("uint256"))
+                variable.expression = _value_expression(declaration.value, variable.type)
             variable.is_immutable = "immutable" in declaration.flags
             # Vyper state variables have no location unless they are transient
             default_location = "default" if self.compilation_unit.is_solidity else None

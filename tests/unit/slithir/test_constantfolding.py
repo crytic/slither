@@ -41,3 +41,18 @@ def test_bytes_constants_are_their_bytes(solc_binary_path) -> None:
     assert bytes32_value(bytes.fromhex("aaeeaa")) in constants
     assert bytes32_value(b"UmbrellaFeeds") in constants
     assert bytes32_value(hash_of_hex) in constants
+
+
+INT_COMPARISON = """
+pragma solidity 0.8.19;
+contract C {
+    function f(int x) public pure returns (bool) { return x == 123; }
+}
+"""
+
+
+def test_constant_has_the_type_of_its_operand(slither_from_solidity_source) -> None:
+    """A number compared with an int256 is an int256 (crytic/slither#466)"""
+    with slither_from_solidity_source(INT_COMPARISON) as slither:
+        constants = _extract_constants(slither.get_contract_from_name("C"))[0]["C"]["f(int256)"]
+        assert ConstantValue(value="123", type="int256") in constants

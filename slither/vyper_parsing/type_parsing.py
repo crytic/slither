@@ -20,8 +20,7 @@ from slither.core.solidity_types.mapping_type import MappingType
 from slither.core.solidity_types.type import Type
 from slither.core.solidity_types.user_defined_type import UserDefinedType
 from slither.solc_parsing.exceptions import ParsingError
-from slither.utils.integer_conversion import convert_string_to_int
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
 from slither.vyper_parsing.ast.types import (
     ASTNode,
     Attribute,
@@ -68,13 +67,9 @@ def _named_type(name: str, module: ContractVyper) -> Type:
 
 def _constant_length(expression: Expression, src: str) -> int:
     try:
-        folded = ConstantFolding(expression, "uint256").result()
+        return integer_value(evaluate(expression))
     except NotConstant as e:
-        raise ParsingError(f"Array length is not a constant at {src}") from e
-    value = folded.converted_value
-    if isinstance(value, bytes):
-        raise ParsingError(f"Array length is not an integer at {src}")
-    return convert_string_to_int(value)
+        raise ParsingError(f"Array length is not a constant integer at {src}: {e}") from e
 
 
 def _length_expression(node: ASTNode, module: ContractVyper) -> Expression:

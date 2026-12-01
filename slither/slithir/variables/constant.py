@@ -1,4 +1,7 @@
+import re
 from functools import total_ordering
+
+from Crypto.Hash import keccak
 
 from slither.core.solidity_types.elementary_type import ElementaryType, Int, Uint
 from slither.slithir.variables.variable import SlithIRVariable
@@ -20,6 +23,35 @@ def _is_hex(value: str, digits: int) -> bool:
     if not value.startswith("0x") or len(value) != 2 + digits:
         return False
     return all(c in "0123456789abcdefABCDEF" for c in value[2:])
+
+
+# The origin of a folded hash: keccak256 of a string literal, of a hex literal, or of either
+# converted to bytes or string (see slither.visitors.slithir.expression_to_slithir._fold_hash)
+_HASH_ORIGIN = re.compile(
+    r"keccak256\((?:(?P<conversion>bytes|string)\((?P<inner>.*)\)|(?P<literal>.*))\)", re.DOTALL
+)
+_STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"', re.DOTALL)
+_HEX_LITERAL = re.compile(r'hex"([0-9a-fA-F]*)"')
+_UNESCAPED = {"n": "\n", "r": "\r", "t": "\t"}
+
+
+def _unescaped(text: str) -> str:
+    """The text of a string literal as Slither prints it (see Literal.__str__)"""
+    return re.sub(r"\\(.)", lambda m: _UNESCAPED.get(m[1], m[1]), text, flags=re.DOTALL)
+
+
+def _literal_constant(literal: str, literal_type: str) -> "tuple[Constant, bytes] | None":
+    """The constant a string or hex literal written as Slither prints it is, and its bytes"""
+    hex_literal = _HEX_LITERAL.fullmatch(literal)
+    if hex_literal is not None:
+        data = bytes.fromhex(hex_literal[1])
+        constant = Constant("0x" + data.hex(), ElementaryType(literal_type), None, literal)
+        return constant, data
+    string_literal = _STRING_LITERAL.fullmatch(literal)
+    if string_literal is None:
+        return None
+    text = _unescaped(string_literal[1])
+    return Constant(text, ElementaryType(literal_type)), text.encode("utf8")
 
 
 @total_ordering
@@ -113,6 +145,26 @@ class Constant(SlithIRVariable):
         if isinstance(value, int) and not isinstance(value, bool):
             return (value % (1 << (8 * size))).to_bytes(size, "big")
         return None
+
+    @property
+    def hash_preimage(self) -> "Constant | None":
+        """The literal whose keccak256 this constant is, when it was folded from
+        `keccak256("..")` (crytic/slither#1512): `"something":string` for
+        `0x..:bytes32 orig("keccak256(\\"something\\")")`. None for other constants."""
+        if self._type != ElementaryType("bytes32"):
+            return None
+        origin = _HASH_ORIGIN.fullmatch(self._original_value)
+        if origin is None:
+            return None
+        conversion = origin["conversion"]
+        literal = origin["literal"] if conversion is None else origin["inner"]
+        preimage = _literal_constant(literal, conversion or "string")
+        if (
+            preimage is None
+            or "0x" + keccak.new(digest_bits=256, data=preimage[1]).hexdigest() != self._val
+        ):
+            return None
+        return preimage[0]
 
     @property
     def subdenomination(self) -> str | None:

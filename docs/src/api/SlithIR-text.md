@@ -159,7 +159,9 @@ value       := operand [":" type [attrs]]           -- a value of another functi
 | `msg.sender`, `this`, … | Solidity variables |
 
 Constants carry their type (`1:uint256`, `"abc":string`, `true:bool`); `orig(...)` keeps the
-literal as written (`1000000000000000000:uint256 orig("1", ether)`).
+literal as written (`1000000000000000000:uint256 orig("1", ether)`), or the literal-only
+expression a constant is folded from (`11:uint256 orig("(-(-5.2 % 3)) * 5")`,
+`"0x68371d…":bytes32 orig("keccak256(\"something\")")`, whose preimage the builder recovers).
 
 In Solidity functions, value type parameters and return values are in `memory` and value type
 locals in the `default` location: the text writes a location only when it differs (`none` when

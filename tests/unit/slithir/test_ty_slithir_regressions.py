@@ -11,7 +11,7 @@ from slither.formatters.naming_convention.naming_convention import (
 )
 from slither.slithir.operations import InternalCall
 from slither.slithir.variables.constant import Constant
-from slither.visitors.expression.constants_folding import ConstantFolding
+from slither.analyses.constant_value import folded_constant
 
 
 EXTERNAL_FUNCTION_SOURCE = """
@@ -69,8 +69,8 @@ def test_constant_folding_binary_constant_from_other_contract(slither_from_solid
     with slither_from_solidity_source(CONSTANT_FROM_LIBRARY_SOURCE) as sl:
         contract = sl.get_contract_from_name("B")[0]
         variable = contract.get_state_variable_from_name("Y")
-        assert variable is not None and variable.expression is not None
-        assert ConstantFolding(variable.expression, "uint256").result().value == 7
+        assert variable is not None
+        assert folded_constant(variable) == 7
 
 
 NAMING_CONVENTION_SOURCE = """

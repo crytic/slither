@@ -12,6 +12,7 @@ from slither.core.declarations.solidity_variables import (
     SolidityVariable,
 )
 from slither.core.solidity_types import ElementaryType, Type, TypeAlias
+from slither.core.solidity_types.elementary_type import Int, Uint
 from slither.core.source_mapping.source_mapping import SourceMapping
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
@@ -198,14 +199,28 @@ class ConstantValue(NamedTuple):
     type: str
 
 
+def _constant_values(constant: Constant) -> list[ConstantValue]:
+    """A constant, and the literal it hashes when it is a folded keccak256 (crytic/slither#1512)"""
+    found = [ConstantValue(str(constant.value), str(constant.type))]
+    preimage = constant.hash_preimage
+    if preimage is not None:
+        found.append(ConstantValue(str(preimage.value), str(preimage.type)))
+    return found
+
+
 def _converted_constant(constant: Constant, value_type: Type) -> ConstantValue:
     """The value of a constant converted to value_type: a bytesN is written in hex, so that
-    bytes32("0xaa") and bytes32(hex"aa") differ"""
-    size = fixed_bytes_size(value_type) if isinstance(value_type, ElementaryType) else None
+    bytes32("0xaa") and bytes32(hex"aa") differ, and a bytesN converted to an integer is that
+    integer (uint256(keccak256("x")))"""
+    is_elementary = isinstance(value_type, ElementaryType)
+    size = fixed_bytes_size(value_type) if is_elementary else None
     converted = constant.converted_to_fixed_bytes(size) if size is not None else None
-    if converted is None:
-        return ConstantValue(str(constant.value), str(value_type))
-    return ConstantValue("0x" + converted.hex(), str(value_type))
+    if converted is not None:
+        return ConstantValue("0x" + converted.hex(), str(value_type))
+    raw = constant.bytes_value()
+    if raw is not None and is_elementary and value_type.name in Int + Uint:
+        return ConstantValue(str(int.from_bytes(raw, "big")), str(value_type))
+    return ConstantValue(str(constant.value), str(value_type))
 
 
 def _extract_constant_variable(
@@ -241,7 +256,7 @@ def _extract_constant_from_read(
     if isinstance(var_read, Variable) and var_read.is_constant:
         _extract_constant_variable(ir, var_read, all_cst_used)
     if isinstance(var_read, Constant):
-        all_cst_used.append(ConstantValue(str(var_read.value), str(var_read.type)))
+        all_cst_used += _constant_values(var_read)
     if isinstance(var_read, StateVariable):
         if var_read.node_initialization:
             if var_read.node_initialization.irs:
@@ -287,11 +302,6 @@ def _extract_constants_from_irs(
     for ir in irs:
         if isinstance(ir, Binary):
             _extract_constant_from_binary(ir, all_cst_used, all_cst_used_in_binary)
-        if _is_constant_hash(ir):
-            # keccak256 of constants is a constant (crytic/slither#1512)
-            folded = fold_operation(ir, "bytes32")
-            if folded is not None:
-                all_cst_used.append(ConstantValue(folded.text, "bytes32"))
         if isinstance(ir, TypeConversion):
             if isinstance(ir.variable, Constant):
                 if isinstance(ir.type, TypeAlias):
@@ -299,6 +309,7 @@ def _extract_constants_from_irs(
                 else:
                     value_type = ir.type
                 all_cst_used.append(_converted_constant(ir.variable, value_type))
+                all_cst_used += _constant_values(ir.variable)[1:]
                 continue
         if isinstance(ir, Member) and isinstance(ir.variable_left, Enum):
             # enums are constant values
@@ -311,14 +322,6 @@ def _extract_constants_from_irs(
             _extract_constant_from_read(
                 ir, r, all_cst_used, all_cst_used_in_binary, context_explored
             )
-
-
-def _is_constant_hash(ir: Operation) -> bool:
-    return (
-        isinstance(ir, SolidityCall)
-        and ir.function.name.startswith("keccak256(")
-        and all(isinstance(argument, Constant) for argument in ir.arguments)
-    )
 
 
 def _analyzed_constants(driver: ValueDriver, function: Function) -> list[ConstantValue]:

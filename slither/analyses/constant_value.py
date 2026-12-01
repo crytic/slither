@@ -1,7 +1,7 @@
 """Constant values of initializers and operations, folded at compile time.
 
-Backed by constant folding over the source expressions: callers get plain values, not
-expressions.
+Backed by the constant evaluator (slither.visitors.expression.constant_evaluation) over the source
+expressions: callers get plain values, not expressions.
 """
 
 from dataclasses import dataclass
@@ -25,7 +25,17 @@ from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.top_level_variable import TopLevelVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.variables.state_variable import StateIRVariable
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.visitors.expression.constant_evaluation import (
+    ByteString,
+    FixedBytes,
+    Integer,
+    NotConstant,
+    Rational,
+    Value,
+    convert,
+    evaluate,
+    variable_value,
+)
 from slither.visitors.expression.export_values import ExportValues
 
 if TYPE_CHECKING:
@@ -60,18 +70,49 @@ def _constant(literal: Literal) -> FoldedConstant:
     return FoldedConstant(literal)
 
 
+def _python_value(value: Value) -> int | str | bytes:
+    if isinstance(value, Rational):
+        if value.value.denominator != 1:
+            raise NotConstant(f"{value.value} is not an integer")
+        return value.value.numerator
+    if isinstance(value, (Integer, FixedBytes)):
+        return value.value
+    if isinstance(value, ByteString) and not value.hex_written:
+        return value.value.decode("utf8")
+    if isinstance(value, ByteString):
+        return value.value
+    # bool is an int
+    return value
+
+
+def _as_literal(value: Value, to_type: str | Type) -> Literal:
+    """value converted to to_type, its bits kept (an int8 -1 as uint256 is 2**256 - 1)"""
+    target = ElementaryType(to_type) if isinstance(to_type, str) else to_type
+    return Literal(_python_value(convert(value, target, explicit=True)), target)
+
+
 def _fold(expression: Expression | None, to_type: str | Type) -> FoldedConstant | None:
     if expression is None:
         return None
     try:
-        return _constant(ConstantFolding(expression, to_type).result())
+        return _constant(_as_literal(evaluate(expression), to_type))
     except NotConstant:
         return None
 
 
+def _value_of(variable: Variable) -> Value:
+    expression = variable.expression
+    if expression is None:
+        raise NotConstant(f"{variable.name} has no value")
+    return variable_value(variable) if variable.is_constant else evaluate(expression)
+
+
 def fold_initializer(variable: Variable, to_type: str | Type) -> FoldedConstant | None:
     """The initial value of variable converted to to_type, if it folds to a constant"""
-    return _fold(variable.expression, to_type)
+    try:
+        return _constant(_as_literal(_value_of(variable), to_type))
+    except NotConstant:
+        return None
 
 
 def fold_operation(ir: "Operation", to_type: str | Type) -> FoldedConstant | None:
@@ -85,6 +126,16 @@ def literal_initializer(variable: Variable) -> FoldedConstant | None:
     return _constant(expression) if isinstance(expression, Literal) else None
 
 
+def _as_uint256(value: Value) -> int | None:
+    if isinstance(value, Rational) and value.value.denominator == 1:
+        return value.value.numerator % (1 << 256)
+    if isinstance(value, Integer):
+        return value.value % (1 << 256)
+    if isinstance(value, FixedBytes) or (isinstance(value, ByteString) and value.hex_written):
+        return int.from_bytes(value.value, "big") if len(value.value) <= 32 else None
+    return None
+
+
 def folded_constant(variable: Variable) -> int | None:
     """The integer value of a constant state or file-level variable, if it folds: integers as
     uint256, and bytes up to 32 long (bytes32(uint256(2)), keccak256 namespaces) as big-endian
@@ -92,15 +143,9 @@ def folded_constant(variable: Variable) -> int | None:
     if not variable.is_constant or variable.expression is None:
         return None
     try:
-        folded = fold_initializer(variable, "uint256")
-        if folded is None:
-            return None
-        value = folded.converted_value
-    except (ValueError, TypeError, AttributeError):
+        return _as_uint256(variable_value(variable))
+    except NotConstant:
         return None
-    if isinstance(value, bytes) and len(value) <= 32:
-        return int.from_bytes(value, "big")
-    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def constant_variable(value: object) -> StateVariable | TopLevelVariable | None:
@@ -154,15 +199,13 @@ _FOLDED_SHAPES = (
 
 def initializer_constant(variable: Variable, to_type: str | Type) -> FoldedConstant | None:
     """The initial value of variable: a literal as written, an operation, conversion, call or
-    name folded to to_type; None when it does not fold. The folding errors other than not
-    being constant (ValueError, TypeError, AttributeError) propagate."""
+    name folded to to_type; None when it does not fold"""
     expression = variable.expression
+    if isinstance(expression, Literal):
+        return _constant(expression)
     if isinstance(expression, _FOLDED_SHAPES):
-        try:
-            expression = ConstantFolding(expression, to_type).result()
-        except NotConstant:
-            return None
-    return _constant(expression) if isinstance(expression, Literal) else None
+        return fold_initializer(variable, to_type)
+    return None
 
 
 def has_initializer(variable: Variable) -> bool:

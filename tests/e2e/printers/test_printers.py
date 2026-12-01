@@ -442,5 +442,8 @@ def test_echidna_printer_constants(solc_binary_path) -> None:
     assert "1" in values("slitherConstructorVariables()")
     slot = "0x" + keccak(b"my.slot").hex()
     assert slot in values("slitherConstructorConstantVariables()")
+    assert "my.slot" in values("slitherConstructorConstantVariables()")
     assert "0x" + keccak(b"something").hex() in values("f()")
+    # The literal hashed, which the folded hash keeps as its preimage
+    assert "something" in values("f()")
     assert "21" in values("g()")

@@ -34,7 +34,7 @@ from slither.solc_parsing.variables.state_variable import StateVariableSolc
 from slither.solc_parsing.expressions.expression_parsing import parse_expression
 from slither.core.declarations.using_for_contract import UsingForContract
 from slither.utils.using_for import USING_FOR_KEY
-from slither.visitors.expression.constants_folding import ConstantFolding, NotConstant
+from slither.visitors.expression.constant_evaluation import NotConstant, evaluate, integer_value
 
 LOGGER = logging.getLogger("ContractSolcParsing")
 
@@ -461,14 +461,8 @@ class ContractSolc(CallerContextExpression):
                 self._data.storage_layout_base_slot, self
             )
             try:
-                slot = (
-                    ConstantFolding(self._storage_layout_parsed_expression, "uint256")
-                    .result()
-                    .value
-                )
-                # Folded as uint256, so the value is an int
-                assert isinstance(slot, int)
-                self._contract.custom_storage_layout = slot
+                value = evaluate(self._storage_layout_parsed_expression)
+                self._contract.custom_storage_layout = integer_value(value)
             except NotConstant as e:
                 self.log_incorrect_parsing(
                     f"Error when folding the custom storage layout value {e}"
