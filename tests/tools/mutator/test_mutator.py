@@ -13,7 +13,9 @@ from slither.tools.mutator.__main__ import _get_mutators, main, parse_target_sel
 from slither.tools.mutator.utils.testing_generated_mutant import run_test_cmd
 from slither.tools.mutator.utils.file_handling import get_sol_file_list, backup_source_file
 from slither.utils.function import get_function_id
+from slither.tools.mutator.mutators.AOR import AOR
 from slither.tools.mutator.mutators.ROR import ROR
+from slither.tools.mutator.mutators.UOR import UOR
 from slither.tools.mutator.mutators.RR import RR
 
 
@@ -327,3 +329,65 @@ def test_ror_skips_equivalent_unsigned_mutants(slither_from_solidity_source, tmp
         "return 0 >= amount",
     ]
     assert len(mutants["return v == 0"]) == 5
+
+
+UNARIES = """
+pragma solidity ^0.8.0;
+contract Unary {
+    mapping(address => uint256) nonces;
+    uint256 total;
+    function next(address user) external returns (uint256) {
+        return nonces[user]++;
+    }
+    function bump() external {
+        total++;
+    }
+    function pay(address payable to, uint256 amount) external {
+        if (!(to.send(amount / 2))) {
+            revert();
+        }
+    }
+}
+"""
+
+
+def _mutants(mutator_class, sl, tmp_path) -> dict[str, list[str]]:
+    contract = sl.get_contract_from_name("Unary")[0]
+    mutator = mutator_class(
+        sl.compilation_units[0],
+        timeout=30,
+        testing_command="true",
+        testing_directory=None,
+        contract_instance=contract,
+        solc_remappings=None,
+        verbose=False,
+        output_folder=tmp_path,
+        dont_mutate_line=[],
+    )
+    patches = [p for ps in mutator._mutate().get("patches", {}).values() for p in ps]
+    mutants: dict[str, list[str]] = {}
+    for patch in patches:
+        mutants.setdefault(patch["old_string"], []).append(patch["new_string"])
+    return {old: sorted(new) for old, new in mutants.items()}
+
+
+def test_uor_mutates_the_unary_inside_a_statement(slither_from_solidity_source, tmp_path):
+    """The unary of `return nonces[user]++` is mutated in place: the mutant keeps the return
+    and the indexed operand (it replaced the whole statement with `++user`)"""
+    with slither_from_solidity_source(UNARIES) as sl:
+        mutants = _mutants(UOR, sl, tmp_path)
+    assert mutants["nonces[user]++"] == [
+        "++nonces[user]",
+        "--nonces[user]",
+        "-nonces[user]",
+        "nonces[user]--",
+    ]
+    assert mutants["total++"] == ["++total", "--total", "-total", "total--"]
+
+
+def test_aor_mutates_arithmetic_under_a_negation(slither_from_solidity_source, tmp_path):
+    """`if (!(to.send(amount / 2)))`: the division is mutated, the `!` does not hide it"""
+    with slither_from_solidity_source(UNARIES) as sl:
+        mutants = _mutants(AOR, sl, tmp_path)
+    (negated,) = [old for old in mutants if "amount / 2" in old]
+    assert len(mutants[negated]) == 4
