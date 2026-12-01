@@ -75,7 +75,7 @@ def _differences(left: Any, right: Any, path: str = "") -> list[str]:
     if isinstance(left, dict) and isinstance(right, dict):
         return [
             d
-            for key in sorted(set(left) | set(right))
+            for key in sorted(set(left) | set(right), key=str)
             for d in _differences(left.get(key), right.get(key), f"{path}.{key}")
         ]
     if isinstance(left, list) and isinstance(right, list) and len(left) == len(right):
@@ -94,7 +94,7 @@ def _src_differences(left: Any, right: Any, path: str = "") -> list[str]:
         found = [] if left.get("src") == right.get("src") else [f"{path}.src"]
         return found + [
             d
-            for key in sorted(set(left) & set(right))
+            for key in sorted(set(left) & set(right), key=str)
             if key != "src"
             for d in _src_differences(left[key], right[key], f"{path}.{key}")
         ]
