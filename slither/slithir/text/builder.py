@@ -252,9 +252,7 @@ class CompilationUnitBuilder:
             return syntax.language
         return "solidity" if self.compilation_unit.is_solidity else "vyper"
 
-    def _local_variable(
-        self, declaration: VariableDeclaration, role: str, language: str
-    ) -> LocalVariable:
+    def _local_variable(self, declaration: VariableDeclaration, language: str) -> LocalVariable:
         variable = LocalVariable()
         if declaration.from_tuple:
             variable = LocalVariableInitFromTuple()
@@ -264,7 +262,7 @@ class CompilationUnitBuilder:
         variable.set_type(self.symbols.solidity_type(declaration.type))
         location = declaration.location
         if location is None:
-            location = implied_location(variable.type, role, language)
+            location = implied_location(variable.type, language)
         if location is not None and location != NO_LOCATION:
             variable.set_location(DataLocation(location))
         self._locate(variable, declaration.line)
@@ -288,7 +286,7 @@ class CompilationUnitBuilder:
         error.name = name
         self._locate(error, line)
         for param in params:
-            error.add_parameters(self._local_variable(param, "parameter", "solidity"))
+            error.add_parameters(self._local_variable(param, "solidity"))
         error.set_solidity_sig()
 
     def _declare_events_and_errors(self) -> None:
@@ -425,7 +423,7 @@ class CompilationUnitBuilder:
         roles += [(d, "return") for d in syntax.returns] + [(d, "local") for d in syntax.variables]
         language = self._language(syntax)
         for declaration, role in roles:
-            variable = self._local_variable(declaration, role, language)
+            variable = self._local_variable(declaration, language)
             variable.set_function(function)
             if role == "parameter":
                 function.add_parameters(variable)
@@ -496,7 +494,7 @@ class CompilationUnitBuilder:
             if variable.name is not None:
                 builder.locals.setdefault(variable.name, variable)
         for declaration in builder.syntax.unlisted_variables:
-            variable = self._local_variable(declaration, "local", self._language(builder.syntax))
+            variable = self._local_variable(declaration, self._language(builder.syntax))
             variable.set_function(builder.function)
             # A local of another function, named after it in the text: %"C.g(uint256)::x";
             # a local sharing its name with another: %"i::2" (printer._local_text_names)

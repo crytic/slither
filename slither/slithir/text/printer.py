@@ -289,18 +289,17 @@ def _error_ref(error: CustomError) -> str:
     return "@" + prefix + error.name + _parameter_types(error.parameters)
 
 
-def implied_location(variable_type: object, role: str, language: str) -> str | None:
+def implied_location(variable_type: object, language: str) -> str | None:
     """The location a declaration has when the text does not write one.
 
-    In Solidity functions, value type parameters and return values are in memory and value
-    type locals in the default location; reference types always write their location. The
-    variables of Vyper functions are in memory.
+    In Solidity functions, value types are in the default location (they have none); reference
+    types always write their location. The variables of Vyper functions are in memory.
     """
     if language == "vyper":
         return "memory"
     if language != "solidity" or is_reference_type(variable_type):
         return None
-    return "memory" if role in ("parameter", "return") else "default"
+    return "default"
 
 
 # endregion
@@ -826,7 +825,7 @@ def _language(function: Function) -> str:
     return function.function_language.name.lower()
 
 
-def format_variable_declaration(variable: Variable, role: str = "", language: str = "") -> str:
+def format_variable_declaration(variable: Variable, language: str = "") -> str:
     """[%name: ]type [location] [{attributes}]; the location is left out when implied."""
     text = ""
     names = _LOCAL_NAMES.get()
@@ -838,7 +837,7 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
         text = "%" + quote_name(name) + ": "
     text += format_type(variable.type)
     location = getattr(variable, "location", None)
-    if location != implied_location(variable.type, role, language):
+    if location != implied_location(variable.type, language):
         text += f" {location or 'none'}"
     attributes = []
     if isinstance(variable, LocalVariableInitFromTuple):
@@ -849,8 +848,8 @@ def format_variable_declaration(variable: Variable, role: str = "", language: st
     return text + attribute_dict(attributes)
 
 
-def _format_parameters(variables: Sequence[Variable], role: str, language: str) -> str:
-    declarations = (format_variable_declaration(v, role, language) for v in variables)
+def _format_parameters(variables: Sequence[Variable], language: str) -> str:
+    declarations = (format_variable_declaration(v, language) for v in variables)
     return "(" + ", ".join(declarations) + ")"
 
 
@@ -900,9 +899,9 @@ def _function_header(function: Function, unlisted: bool) -> str:
     visibility = function._visibility
     header = DIALECT + keyword + ("" if visibility is None else " " + visibility)
     header += f" @{quote_name(function.name)}"
-    header += _format_parameters(function.parameters, "parameter", language)
+    header += _format_parameters(function.parameters, language)
     if function.returns:
-        header += " -> " + _format_parameters(function.returns, "return", language)
+        header += " -> " + _format_parameters(function.returns, language)
     attributes = _function_attributes(function) + (["unlisted"] if unlisted else [])
     if attributes:
         header += " attributes" + attribute_dict(attributes)
@@ -949,13 +948,12 @@ class IRPrinter:
         language = _language(function)
         declared = {id(v) for v in function.parameters + function.returns}
         lines = [
-            f"{DIALECT}var " + format_variable_declaration(v, "local", language)
+            f"{DIALECT}var " + format_variable_declaration(v, language)
             for v in function.variables
             if id(v) not in declared
         ]
         lines += [
-            f"{DIALECT}local " + format_variable_declaration(v, "local", language)
-            for v in self._unlisted
+            f"{DIALECT}local " + format_variable_declaration(v, language) for v in self._unlisted
         ]
         lines += [_modifier_statement("modifier_call", s) for s in function.modifiers_statements]
         lines += [
@@ -1177,7 +1175,7 @@ def _event(event: Event) -> str:
 
 
 def _error(error: CustomError) -> str:
-    params = _format_parameters(error.parameters, "parameter", "solidity")
+    params = _format_parameters(error.parameters, "solidity")
     return f"{DIALECT}error @{quote_name(error.name)}{params}"
 
 

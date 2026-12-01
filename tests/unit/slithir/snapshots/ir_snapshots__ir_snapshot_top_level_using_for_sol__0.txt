@@ -14,7 +14,7 @@ slithir.library @Lib {
 }
 
 slithir.func internal @c(%z: uint256) {
-  slithir.local %"b(uint256)::y": uint256 memory
+  slithir.local %"b(uint256)::y": uint256
   slithir.ssa_signature(%z#0) -> ()
 ^bb0(%z#0: uint256) entry_point {entry_args = [[%"b(uint256)::y"#0]]}:
 ssa:

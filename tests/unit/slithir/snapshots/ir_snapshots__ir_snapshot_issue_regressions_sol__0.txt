@@ -578,7 +578,7 @@ slithir.contract @TryInLoop {
   slithir.state @counter : ICounter {visibility = internal}
   slithir.func external @f(%n: uint256) -> (%s: uint256) {
     slithir.var %k: uint256
-    slithir.var %v: uint256 memory
+    slithir.var %v: uint256
     slithir.ssa_signature(%n#0) -> (%s#0)
   ^bb0(%n#0: uint256, @TryInLoop.counter#1: ICounter) entry_point {entry_args = [[], [@TryInLoop.counter#0, @TryInLoop.counter#2]]}:
   ssa:
@@ -1044,9 +1044,9 @@ slithir.contract @YulLoopOnParameter {
     slithir.return %l#1
   }
   slithir.func private @cmp(%p__f_asm_0_cmp: uint256 memory, %q__f_asm_0_cmp: uint256 memory, %e__f_asm_0_cmp: uint256 memory) -> (%_l_f_asm_0_cmp: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_0"]} {
-    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::e": uint256 memory
-    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::p": uint256 memory
-    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::q": uint256 memory
+    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::e": uint256 default
+    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::p": uint256 default
+    slithir.local %"YulLoopOnParameter.f(uint256, uint256, uint256)::q": uint256 default
     slithir.ssa_signature(%p__f_asm_0_cmp#0, %q__f_asm_0_cmp#0, %e__f_asm_0_cmp#0) -> (%_l_f_asm_0_cmp#0)
   ^bb0(%p__f_asm_0_cmp#0: uint256, %q__f_asm_0_cmp#0: uint256, %e__f_asm_0_cmp#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulLoopOnParameter.f(uint256, uint256, uint256)::p"#0], [%"YulLoopOnParameter.f(uint256, uint256, uint256)::q"#0], [%"YulLoopOnParameter.f(uint256, uint256, uint256)::e"#0]]}:
   ssa:
@@ -1167,7 +1167,7 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.return %97
   }
   slithir.func private @g(%w_f_asm_0_g: uint256 memory) -> (%v_f_asm_0_g: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_0"]} {
-    slithir.local %"YulFunctionsOfOverloads.f(bytes32)::p0": bytes32 memory
+    slithir.local %"YulFunctionsOfOverloads.f(bytes32)::p0": bytes32 default
     slithir.ssa_signature(%w_f_asm_0_g#0) -> (%v_f_asm_0_g#0)
   ^bb0(%w_f_asm_0_g#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulFunctionsOfOverloads.f(bytes32)::p0"#0]]}:
   ssa:
@@ -1185,8 +1185,8 @@ slithir.contract @YulFunctionsOfOverloads {
     slithir.exit
   }
   slithir.func private @g(%w_f_asm_1_g: uint256 memory, %x_f_asm_1_g: uint256 memory) -> (%v_f_asm_1_g: uint256 memory) attributes {kind = none, language = yul, scope = ["f", "asm_1"]} {
-    slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0": bytes32 memory
-    slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1": bytes32 memory
+    slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0": bytes32 default
+    slithir.local %"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1": bytes32 default
     slithir.ssa_signature(%w_f_asm_1_g#0, %x_f_asm_1_g#0) -> (%v_f_asm_1_g#0)
   ^bb0(%w_f_asm_1_g#0: uint256, %x_f_asm_1_g#0: uint256) assembly {unchecked, yul, entry_args = [[%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p0"#0], [%"YulFunctionsOfOverloads.f(bytes32, bytes32)::p1"#0]]}:
   ssa:
