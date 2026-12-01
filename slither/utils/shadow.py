@@ -168,3 +168,138 @@ def old_function_init(state_variable: Any) -> bool:
         ):
             return True
     return False
+
+
+def old_is_bang(expression: Any) -> bool:
+    from slither.core.expressions import UnaryOperation, UnaryOperationType
+
+    return isinstance(expression, UnaryOperation) and expression.type is UnaryOperationType.BANG
+
+
+def old_is_unary(expression: Any) -> bool:
+    from slither.core.expressions import UnaryOperation
+
+    return isinstance(expression, UnaryOperation)
+
+
+def old_deletes_array(op: Any, array: Any) -> bool:
+    from slither.core.expressions import Identifier, UnaryOperation
+    from slither.detectors.operations.cache_array_length import _may_refer_to
+
+    return (
+        isinstance(op.expression, UnaryOperation)
+        and isinstance(op.expression.expression, Identifier)
+        and _may_refer_to(op, op.expression.expression.value, array)
+    )
+
+
+def _old_length_array(exp: Any) -> Any:
+    from slither.core.expressions import Identifier
+    from slither.core.solidity_types import ArrayType
+    from slither.core.variables import StateVariable
+
+    if exp.member_name != "length":
+        return None
+    if not isinstance(exp.expression, Identifier):
+        return None
+    if not isinstance(exp.expression.value, StateVariable):
+        return None
+    if not isinstance(exp.expression.value.type, ArrayType):
+        return None
+    return exp.expression.value
+
+
+def old_array_in_loop_condition(if_node: Any) -> Any:
+    from slither.core.expressions import BinaryOperation, Identifier, MemberAccess
+
+    exp = if_node.expression
+    if not isinstance(exp, BinaryOperation):
+        return None
+    left, right = exp.expression_left, exp.expression_right
+    if not (
+        (isinstance(left, Identifier) and isinstance(right, MemberAccess))
+        or (isinstance(left, MemberAccess) and isinstance(right, Identifier))
+    ):
+        return None
+    if isinstance(right, MemberAccess):
+        return _old_length_array(right)
+    return _old_length_array(left)
+
+
+def old_aor_binaries(node: Any, operators: Any) -> list[Any]:
+    """The Binary operations AOR mutated, from the node's expression"""
+    from slither.core.expressions import CallExpression, MemberAccess, UnaryOperation
+    from slither.slithir.operations import Binary
+
+    expression = node.expression
+    called = expression.called if isinstance(expression, CallExpression) else None
+    member = called.member_name if isinstance(called, MemberAccess) else None
+    if member == "pop":
+        return []
+    irs = node.irs[:-6] if member == "push" else node.irs
+    if isinstance(expression, UnaryOperation):
+        return []
+    return [ir for ir in irs if isinstance(ir, Binary) and ir.type in operators]
+
+
+def old_asor_operators(node: Any) -> list[str]:
+    """The compound assignment operators ASOR mutated, from the expressions of the IR"""
+    from slither.core.expressions import AssignmentOperation, AssignmentOperationType
+
+    operators = [
+        str(ir.expression.type)
+        for ir in node.irs
+        if isinstance(ir.expression, AssignmentOperation)
+        and ir.expression.type is not AssignmentOperationType.ASSIGN
+    ]
+    return list(dict.fromkeys(operators))
+
+
+def old_uor(node: Any) -> tuple[str, bool] | None:
+    """The unary statement UOR mutated, from the node's expression"""
+    from slither.core.expressions import UnaryOperation, UnaryOperationType
+
+    expression = node.expression
+    mutated = (
+        UnaryOperationType.PLUSPLUS_PRE,
+        UnaryOperationType.MINUSMINUS_PRE,
+        UnaryOperationType.PLUSPLUS_POST,
+        UnaryOperationType.MINUSMINUS_POST,
+        UnaryOperationType.MINUS_PRE,
+    )
+    if not isinstance(expression, UnaryOperation) or expression.type not in mutated:
+        return None
+    return str(expression.type), expression.is_prefix
+
+
+def old_delegatecall_destination(expression: Any) -> tuple[bool, Any]:
+    """find_delegate_in_fallback's reading of a delegatecall expression: (found, destination)"""
+    from slither.core.expressions import AssignmentOperation, CallExpression, Identifier, Literal
+    from slither.core.variables.variable import Variable
+
+    if isinstance(expression, AssignmentOperation):
+        expression = expression.expression_right
+    if not (
+        isinstance(expression, CallExpression)
+        and "delegatecall" in str(expression.called)
+        and len(expression.arguments) > 1
+    ):
+        return False, None
+    dest = expression.arguments[1]
+    if isinstance(dest, CallExpression) and "sload" in str(dest.called):
+        dest = dest.arguments[0]
+    if isinstance(dest, Identifier):
+        return True, dest.value if isinstance(dest.value, Variable) else None
+    if isinstance(dest, Literal) and isinstance(dest.value, str) and len(dest.value) == 66:
+        return True, dest.value
+    return False, None
+
+
+def old_state_init(v: Any) -> Any:
+    from slither.core.expressions import Identifier
+    from slither.core.variables.state_variable import StateVariable
+
+    e = v.expression
+    if isinstance(e, Identifier) and isinstance(e.value, StateVariable):
+        return e.value
+    return None

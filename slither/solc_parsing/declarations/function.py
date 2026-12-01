@@ -28,6 +28,7 @@ from slither.solc_parsing.variables.local_variable_init_from_tuple import (
 )
 from slither.solc_parsing.yul.parse_yul import YulBlock, YulNode
 from slither.visitors.expression.export_values import ExportValues
+from slither.utils import shadow
 
 if TYPE_CHECKING:
     from slither.core.compilation_unit import SlitherCompilationUnit
@@ -937,7 +938,11 @@ class FunctionSolc(CallerContextExpression):
 
         # What the invocation names: a modifier or a base contract. Its arguments can name
         # other contracts (`m(Lib.f())`), which are not base constructor calls
-        for value in ExportValues(m.called).result():
+        called = m.called
+        values = [called.value] if isinstance(called, Identifier) else []
+        if shadow.ENABLED:
+            shadow.check("modifier-name", str(values), str(ExportValues(called).result()), m)
+        for value in values:
             if isinstance(value, Modifier):
                 self._function.add_modifier(
                     self._modifier_statements(modifier, value, self._function.modifiers_statements)

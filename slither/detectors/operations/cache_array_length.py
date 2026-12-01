@@ -2,7 +2,7 @@ from slither.analyses.storage_pointer import points_to
 from slither.analyses.storage_pointer import STORAGE_POINTERS
 from slither.core.cfg.node import Node, NodeType
 from slither.core.declarations import Function
-from slither.core.expressions import BinaryOperation, Identifier, MemberAccess, UnaryOperation
+from slither.core.variables.variable import Variable
 from slither.core.solidity_types import ArrayType
 from slither.core.variables import StateVariable
 from slither.detectors.abstract_detector import (
@@ -10,7 +10,9 @@ from slither.detectors.abstract_detector import (
     DetectorClassification,
     DETECTOR_INFO,
 )
-from slither.slithir.operations import Length, Delete, HighLevelCall, Operation
+from slither.slithir.operations import Binary, Condition, Delete, HighLevelCall, Length, Operation
+from slither.slithir.variables import Constant, ReferenceVariable, TemporaryVariable
+from slither.utils import shadow
 from slither.utils.loops import loop_depth_change
 from slither.utils.output import Output
 
@@ -30,17 +32,50 @@ def _may_reference_length(op: Operation, array: StateVariable) -> bool:
         return True
     if isinstance(op, Delete):
         # take into account only delete entire array, since delete array[i] doesn't change `array.length`
-        return (
-            isinstance(op.expression, UnaryOperation)
-            and isinstance(op.expression.expression, Identifier)
-            and _may_refer_to(op, op.expression.expression.value, array)
+        deleted = op.variable
+        new = (
+            op.origin is None
+            and not isinstance(deleted, (ReferenceVariable, TemporaryVariable))
+            and _may_refer_to(op, deleted, array)
         )
+        if shadow.ENABLED:
+            shadow.report("delete-array", new, shadow.old_deletes_array(op, array), op)
+        return new
     return (
         isinstance(op, HighLevelCall)
         and op.called_function is not None
         and not op.called_function.view
         and not op.called_function.pure
     )
+
+
+def _length_array(node: Node, value: object) -> StateVariable | None:
+    """The state array whose length node reads into value"""
+    for ir in node.irs_of(Length):
+        if ir.lvalue is value:
+            array = ir.value
+            if isinstance(array, StateVariable) and isinstance(array.type, ArrayType):
+                return array
+    return None
+
+
+def _compared_array_length(node: Node) -> StateVariable | None:
+    """The state array of `i < array.length` (or any comparison of a variable with the length),
+    when it is the condition of node"""
+    conditions = node.irs_of(Condition)
+    if len(conditions) != 1:
+        return None
+    tested = conditions[0].value
+    comparison = next((ir for ir in node.irs_of(Binary) if ir.lvalue is tested), None)
+    if comparison is None:
+        return None
+    left, right = comparison.variable_left, comparison.variable_right
+    for length, other in ((right, left), (left, right)):
+        array = _length_array(node, length)
+        named = not isinstance(other, (Constant, ReferenceVariable, TemporaryVariable))
+        if array is not None and named and isinstance(other, Variable):
+            return array
+    return None
 
 
 class CacheArrayLength(AbstractDetector):
@@ -103,35 +138,6 @@ contract C
     )
 
     @staticmethod
-    def _is_identifier_member_access_comparison(exp: BinaryOperation) -> bool:
-        """
-        Checks whether a BinaryOperation `exp` is an operation on Identifier and MemberAccess.
-        """
-        return (
-            isinstance(exp.expression_left, Identifier)
-            and isinstance(exp.expression_right, MemberAccess)
-        ) or (
-            isinstance(exp.expression_left, MemberAccess)
-            and isinstance(exp.expression_right, Identifier)
-        )
-
-    @staticmethod
-    def _extract_array_from_length_member_access(exp: MemberAccess) -> StateVariable | None:
-        """
-        Given a member access `exp`, it returns state array which `length` member is accessed through `exp`.
-        If array is not a state array or its `length` member is not referenced, it returns `None`.
-        """
-        if exp.member_name != "length":
-            return None
-        if not isinstance(exp.expression, Identifier):
-            return None
-        if not isinstance(exp.expression.value, StateVariable):
-            return None
-        if not isinstance(exp.expression.value.type, ArrayType):
-            return None
-        return exp.expression.value
-
-    @staticmethod
     def _is_loop_referencing_array_length(
         node: Node, visited: set[Node], array: StateVariable, depth: int
     ) -> bool:
@@ -166,20 +172,15 @@ contract C
     @staticmethod
     def _array_in_loop_condition(if_node: Node) -> StateVariable | None:
         """
-        Returns the state array whose `length` is compared in the loop condition `if_node`, if any.
+        Returns the state array whose `length` is compared in the loop condition `if_node`, if any:
+        the condition compares a variable with `array.length`.
         """
         if if_node.type != NodeType.IFLOOP:
             return None
-        exp = if_node.expression
-        if not isinstance(exp, BinaryOperation):
-            return None
-        if not CacheArrayLength._is_identifier_member_access_comparison(exp):
-            return None
-        if isinstance(exp.expression_right, MemberAccess):
-            return CacheArrayLength._extract_array_from_length_member_access(exp.expression_right)
-        if isinstance(exp.expression_left, MemberAccess):
-            return CacheArrayLength._extract_array_from_length_member_access(exp.expression_left)
-        return None
+        new = _compared_array_length(if_node)
+        if shadow.ENABLED:
+            shadow.report("loop-length", new, shadow.old_array_in_loop_condition(if_node), if_node)
+        return new
 
     @staticmethod
     def _handle_loops(nodes: list[Node], non_optimal_array_len_usages: list[Node]) -> None:

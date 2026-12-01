@@ -5,13 +5,7 @@ from slither.core.declarations import (
     Function,
     SolidityVariable,
 )
-from slither.core.expressions.expression import Expression
-from slither.core.expressions import (
-    Literal,
-    Identifier,
-    CallExpression,
-    AssignmentOperation,
-)
+from slither.core.expressions import Literal
 from slither.core.solidity_types import (
     ElementaryType,
 )
@@ -19,12 +13,16 @@ from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.variable import Variable
 from slither.slithir.operations import (
+    Assignment,
     LowLevelCall,
+    SolidityCall,
 )
 from slither.tools.read_storage.read_storage import SlotInfo, SlitherReadStorage
 from slither.tools.read_storage.utils import coerce_int
 from slither.utils.encoding import encode_ir_for_upgradeability_compare
+from slither.utils import shadow
 from slither.utils.source_mapping import source_of
+from slither.slithir.variables import Constant, TemporaryVariable
 from slither.analyses.constant_value import fold_initializer
 
 
@@ -450,17 +448,19 @@ def find_delegate_in_fallback(proxy: Contract) -> Variable | SolidityVariable | 
         ):
             delegate = extract_delegate_from_asm(proxy, node)
         elif node.type == NodeType.EXPRESSION:
-            dest = _delegatecall_destination(node.expression)
-            if isinstance(dest, Identifier):
-                delegate = dest.value if isinstance(dest.value, Variable) else None
-                break
-            if (
-                isinstance(dest, Literal) and isinstance(dest.value, str) and len(dest.value) == 66
-            ):  # 32 bytes = 64 chars + "0x" = 66 chars
-                # Storage slot is not declared as a constant, but rather is hardcoded in the assembly,
-                # so create a new StateVariable to represent it.
-                delegate = create_state_variable_from_slot(dest.value)
-                break
+            found, dest = _yul_delegatecall_destination(node)
+            if shadow.ENABLED:
+                old = shadow.old_delegatecall_destination(node.expression)
+                shadow.report("delegatecall-destination", (found, dest), old, node)
+            if not found:
+                continue
+            if isinstance(dest, str):
+                # Storage slot is not declared as a constant, but rather is hardcoded in the
+                # assembly, so create a new StateVariable to represent it.
+                delegate = create_state_variable_from_slot(dest)
+            else:
+                delegate = dest
+            break
     return delegate
 
 
@@ -473,20 +473,30 @@ def _delegatecall_destination_in_irs(node: Node) -> Variable | None:
     return delegate
 
 
-def _delegatecall_destination(expression: Expression | None) -> Expression | None:
-    """Destination argument of a delegatecall expression (the slot when loaded with sload)"""
-    if isinstance(expression, AssignmentOperation):
-        expression = expression.expression_right
-    if not (
-        isinstance(expression, CallExpression)
-        and "delegatecall" in str(expression.called)
-        and len(expression.arguments) > 1
-    ):
-        return None
-    dest = expression.arguments[1]
-    if isinstance(dest, CallExpression) and "sload" in str(dest.called):
-        dest = dest.arguments[0]
-    return dest
+def _yul_delegatecall_destination(node: Node) -> tuple[bool, Variable | str | None]:
+    """Destination of a Yul `delegatecall(gas(), dest, ...)` of the node: (found, the variable
+    or the hardcoded bytes32 slot `dest` loads with sload, None when it is neither)"""
+    for ir in node.irs_of(SolidityCall):
+        if not ir.function.name.startswith("delegatecall(") or len(ir.arguments) < 2:
+            continue
+        dest = _loaded_slot(node, ir.arguments[1])
+        if isinstance(dest, Constant):
+            slot = str(dest.original_value)
+            # 32 bytes = 64 chars + "0x" = 66 chars
+            return (True, slot) if len(slot) == 66 else (False, None)
+        if isinstance(dest, TemporaryVariable):
+            # A computed destination
+            return False, None
+        return True, dest if isinstance(dest, Variable) else None
+    return False, None
+
+
+def _loaded_slot(node: Node, value: object) -> object:
+    """The slot operand of the sload of the node defining value, or value itself"""
+    for ir in node.irs_of(SolidityCall):
+        if ir.lvalue is value and ir.function.name.startswith("sload("):
+            return ir.arguments[0]
+    return value
 
 
 def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None:
@@ -524,16 +534,30 @@ def extract_delegate_from_asm(contract: Contract, node: Node) -> Variable | None
             )
         for v in node.function.variables_read_or_written:
             if v.name == dest:
-                if isinstance(v, LocalVariable) and v.expression is not None:
-                    e = v.expression
-                    if isinstance(e, Identifier) and isinstance(e.value, StateVariable):
-                        v = e.value
+                if isinstance(v, LocalVariable):
+                    initial = _state_variable_initializer(node.function, v)
+                    if shadow.ENABLED:
+                        shadow.report("local-from-state", initial, shadow.old_state_init(v), v)
+                    if initial is not None:
+                        v = initial
                         # Fall through, return constant storage slot
                 if isinstance(v, StateVariable) and v.is_constant:
                     return v
     if "_fallback_asm" in dest or "_slot" in dest:
         dest = dest.split("_")[0]
     return find_delegate_from_name(contract, dest, node.function)
+
+
+def _state_variable_initializer(function: Function, local: LocalVariable) -> StateVariable | None:
+    """The state variable local is declared with, as in `bytes32 slot = SLOT;`"""
+    for node in function.nodes:
+        if node.variable_declaration is not local:
+            continue
+        assignments = [ir for ir in node.irs if isinstance(ir, Assignment) and ir.lvalue is local]
+        if len(node.irs) == 1 and len(assignments) == 1:
+            rvalue = assignments[0].rvalue
+            return rvalue if isinstance(rvalue, StateVariable) else None
+    return None
 
 
 def find_delegate_from_name(
