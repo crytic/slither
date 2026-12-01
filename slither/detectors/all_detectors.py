@@ -110,3 +110,4 @@ from .statements.unused_import import UnusedImport
 from .statements.ecrecover import Ecrecover
 from .statements.evaluation_order import EvaluationOrder
 from .operations.arithmetic_before_widening import ArithmeticBeforeWidening
+from .statements.loop_index_overflow import LoopIndexOverflow
