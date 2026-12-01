@@ -492,24 +492,38 @@ def _code_size(interp: "Interpreter", frame: Frame, ir: Operation) -> None:
 
 # try/catch ---------------------------------------------------------------------------------
 
+_MAX_ABI_OFFSET = 2**64 - 1
+
 # The order in which solc tries the catch clauses of a reverted call
 _CATCH_ORDER = (TryCatchClauseKind.ERROR, TryCatchClauseKind.PANIC, TryCatchClauseKind.ANY)
 
 
 def _decode_catch(kind: TryCatchClauseKind, data: bytes) -> Value | None:
     """The value bound by a matching catch clause, or None when it does not match."""
-    from eth_abi.abi import decode
-
     if kind is TryCatchClauseKind.ANY:
         return BytesValue(data)
     selector = ERROR_SELECTOR if kind is TryCatchClauseKind.ERROR else PANIC_SELECTOR
     if data[:4] != selector:
         return None
-    try:
-        decoded = decode(["bytes" if kind is TryCatchClauseKind.ERROR else "uint256"], data[4:])[0]
-    except MALFORMED_DATA:
+    if kind is TryCatchClauseKind.PANIC:
+        return int.from_bytes(data[4:36], "big") if len(data) >= 36 else None
+    return _error_message(data)
+
+
+def _error_message(data: bytes) -> BytesValue | None:
+    """solc's try_decode_error_message: the string of `Error(string)` revert data, whose
+    offset and length must stay in the data (which may go on after the string)."""
+    size = len(data)
+    if size < 0x44:
         return None
-    return BytesValue(decoded, True) if isinstance(decoded, bytes) else int(decoded)
+    body = data[4:]
+    offset = int.from_bytes(body[:32], "big")
+    if offset > _MAX_ABI_OFFSET or offset + 0x24 > size:
+        return None
+    length = int.from_bytes(body[offset : offset + 32], "big")
+    if length > _MAX_ABI_OFFSET or offset + 0x20 + length > size - 4:
+        return None
+    return BytesValue(body[offset + 32 : offset + 32 + length], True)
 
 
 def _clause_kind(clause: Node) -> TryCatchClauseKind:
