@@ -61,6 +61,7 @@ class BindingClasses:
     ) -> None:
         self._keys = keys
         self._aliases = aliases
+        self._bodies: dict[Function, Function] = {}
         self._members: dict[BindingKey, list[Function]] = {}
         for function, key in keys.items():
             self._members.setdefault(key, []).append(function)
@@ -87,10 +88,12 @@ class BindingClasses:
     def body(self, function: Function) -> Function:
         """The function whose body an analysis summarizes for function: the first member of
         its class it shares a body with, or function itself if it is not in the unit."""
-        for member in self.members(self.key(function)):
-            if self.shares_body(function, member):
-                return member
-        return function
+        body = self._bodies.get(function)
+        if body is None:
+            members = self.members(self.key(function))
+            body = next((m for m in members if self.shares_body(function, m)), function)
+            self._bodies[function] = body
+        return body
 
     def _alias_facts(self, function: Function) -> frozenset[AliasFact]:
         facts = self._aliases.get(function)
