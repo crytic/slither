@@ -23,38 +23,38 @@ logger = logging.getLogger("Slither")
 
 
 def parse_args() -> argparse.Namespace:
-    """
-    Parse the underlying arguments for the program.
-    :return: Returns the arguments for the program.
-    """
+    """Parse the documentation generator's command-line arguments."""
     parser = argparse.ArgumentParser(
-        description="Generate NatSpec documentation for Solidity functions using OpenAI.",
-        usage="slither-documentation filename",
+        description="Generate NatSpec comments for Solidity functions using OpenAI. Changes are saved as patches by default.",
+        usage="%(prog)s [options] project",
     )
 
-    parser.add_argument("project", help="The target directory/Solidity file.")
+    parser.add_argument("project", help="Solidity source file or project directory.")
 
     parser.add_argument(
-        "--overwrite", help="Overwrite the files (be careful).", action="store_true", default=False
+        "--overwrite",
+        help="Write generated comments directly to the source files.",
+        action="store_true",
+        default=False,
     )
 
     parser.add_argument(
         "--force-answer-parsing",
-        help="Apply heuristics to better parse codex output (might lead to incorrect results)",
+        help="Add a missing closing */ to a comment when the model finishes its response.",
         action="store_true",
         default=False,
     )
 
     parser.add_argument(
         "--include-tests",
-        help="Include the tests",
+        help="Generate comments for test and mock files too.",
         action="store_true",
         default=False,
     )
 
     parser.add_argument(
         "--retry",
-        help="Maximum attempts per function (default: %(default)s). Each retry increases the temperature by 0.1.",
+        help="Maximum attempts per function (default: %(default)s). Each retry raises the sampling temperature by 0.1, up to 1.",
         type=int,
         default=1,
     )
@@ -68,15 +68,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def _use_tab(char: str) -> bool | None:
-    """
-    Check if the char is a tab
-
-    Args:
-        char:
-
-    Returns:
-
-    """
+    """Identify tab or space indentation from the character before a function."""
     if char == " ":
         return False
     if char == "\t":
@@ -87,20 +79,9 @@ def _use_tab(char: str) -> bool | None:
 def _format_natspec(
     answer: str, starting_column: int, use_tab: bool | None, force_and_stopped: bool
 ) -> str | None:
-    """
-    Clean answers from codex
-
-    Args:
-        answer:
-        starting_column:
-
-    Returns:
-
-    """
+    """Extract a NatSpec block comment and indent it to match the function."""
     if answer.count("/**") != 1:
         return None
-    # Sometimes codex will miss the */, even if it finished properly the request
-    # In this case, we allow slither-documentation to force the */
     if answer.count("*/") != 1:
         if force_and_stopped:
             answer += "*/"
@@ -110,7 +91,7 @@ def _format_natspec(
         return None
     answer = answer[answer.find("/**") : answer.find("*/") + 2]
     answer_lines = answer.splitlines()
-    # Add indentation to all the lines, aside the first one
+    # The source already supplies the indentation for the first line.
 
     space_char = "\t" if use_tab else " "
 
@@ -153,9 +134,9 @@ def _handle_function(
 
     use_tab = _use_tab(prev_char)
     if use_tab is None and srcmap.starting_column > 1:
-        logger.info(f"Non standard indentation found: '{prev_char}'")
+        logger.info("Unexpected character %r before %s.", prev_char, function.canonical_name)
         if overwrite:
-            logger.info("Disable overwrite to avoid mistakes")
+            logger.info("Switching to patch files because the indentation is unclear.")
             overwrite = False
 
     if logging_file:
@@ -183,7 +164,10 @@ def _handle_function(
                 break
 
         logger.info(
-            f"Codex could not generate a well formatted answer for {function.canonical_name}"
+            "Attempt %d of %d produced no usable NatSpec comment for %s.",
+            attempt + 1,
+            retry,
+            function.canonical_name,
         )
         logger.info(answer)
 
@@ -213,7 +197,6 @@ def _handle_compilation_unit(
         logging_file = None
 
     for scope in compilation_unit.scopes.values():
-        # Dont send tests file
         if not include_test and (
             ".t.sol" in scope.filename.absolute
             or "mock" in scope.filename.absolute.lower()
@@ -235,7 +218,6 @@ def _handle_compilation_unit(
                 function, client, overwrite, all_patches, logging_file, slither, retry, force
             )
 
-        # all_patches["patches"] should have only 1 file
         if "patches" not in all_patches:
             continue
         for file in all_patches["patches"]:
@@ -268,8 +250,12 @@ def main() -> None:
     if not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY to generate NatSpec documentation.")
 
-    logger.info("This tool is a WIP, use it with cautious")
-    logger.info("Be aware of OpenAI ToS: https://openai.com/api/policies/terms/")
+    logger.info(
+        "NatSpec generation is experimental. Review the generated comments before committing them."
+    )
+    logger.info(
+        "See the OpenAI Services Agreement at https://openai.com/policies/services-agreement/"
+    )
     slither = Slither(args.project, **vars(args))
 
     with OpenAI(organization=slither.codex_organization) as client:
