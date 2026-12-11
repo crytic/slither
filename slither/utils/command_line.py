@@ -41,7 +41,7 @@ class FailOnLevel(enum.Enum):
 defaults_flag_in_config = {
     "codex": False,
     "codex_contracts": "all",
-    "codex_model": "text-davinci-003",
+    "codex_model": "gpt-5.4-mini",
     "codex_temperature": 0,
     "codex_max_tokens": 300,
     "codex_log": False,

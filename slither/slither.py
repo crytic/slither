@@ -9,6 +9,7 @@ from slither.detectors.abstract_detector import AbstractDetector, DetectorClassi
 from slither.exceptions import SlitherError
 from slither.printers.abstract_printer import AbstractPrinter
 from slither.solc_parsing.slither_compilation_unit_solc import SlitherCompilationUnitSolc
+from slither.utils.command_line import defaults_flag_in_config
 from slither.vyper_parsing.vyper_compilation_unit import VyperCompilationUnit
 from slither.utils.output import Output
 from slither.vyper_parsing.ast.ast import parse
@@ -115,7 +116,7 @@ class Slither(SlitherCore):
         # Indicate if Codex related features should be used
         self.codex_enabled = kwargs.get("codex", False)
         self.codex_contracts = kwargs.get("codex_contracts", "all")
-        self.codex_model = kwargs.get("codex_model", "text-davinci-003")
+        self.codex_model = kwargs.get("codex_model", defaults_flag_in_config["codex_model"])
         self.codex_temperature = kwargs.get("codex_temperature", 0)
         self.codex_max_tokens = kwargs.get("codex_max_tokens", 300)
         self.codex_log = kwargs.get("codex_log", False)

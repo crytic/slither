@@ -1,5 +1,9 @@
 # slither-documentation
 
-`slither-documentation` uses [codex](https://platform.openai.com) to generate natspec documentation.
+`slither-documentation` sends undocumented Solidity functions to the OpenAI Responses API to generate `@notice` and `@dev` comments. Install the optional SDK with `pip install openai` and set `OPENAI_API_KEY`.
 
-This tool is experimental. See [solmate documentation](https://github.com/montyly/solmate/pull/1) for an example of usage.
+Run `slither-documentation Contract.sol` to generate `Contract.sol.patch`. Review the patch, then apply it with `git apply Contract.sol.patch`. To edit the source file directly, pass `--overwrite`.
+
+The default model is `gpt-5.4-mini`. Use `--codex-model` to select another Responses API model that accepts a sampling temperature.
+
+This tool is experimental. For an example of generated comments, see the [Solmate documentation pull request](https://github.com/montyly/solmate/pull/1).
