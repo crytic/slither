@@ -720,7 +720,9 @@ def parse_args(
     args.include_paths = parse_filter_paths(args, False)
 
     # Verify our json-type output is valid
-    args.json_types = set(args.json_types.split(","))  # type:ignore
+    args.json_types = set(
+        DEFAULT_JSON_OUTPUT_TYPES if args.json_types is None else args.json_types.split(",")
+    )
     for json_type in args.json_types:
         if json_type not in JSON_OUTPUT_TYPES:
             raise ValueError(f'Error: "{json_type}" is not a valid JSON result output type.')
@@ -936,7 +938,7 @@ def main_impl(
             ) = process_all(filename, args, detector_classes, printer_classes)
 
         # Determine if we are outputting JSON
-        if outputting_json or outputting_zip or output_to_sarif:
+        if outputting_json or outputting_zip:
             # Add our compilation information to JSON
             if "compilations" in args.json_types:
                 compilation_results = []
@@ -1012,7 +1014,7 @@ def main_impl(
         StandardOutputCapture.disable()
         output_to_sarif(
             None if outputting_sarif_stdout else args.sarif,
-            json_results,
+            {"detectors": results_detectors},
             detector_classes,
         )
 
@@ -1021,14 +1023,15 @@ def main_impl(
 
     if args.perf and cp:
         cp.disable()
-        stats = pstats.Stats(cp).sort_stats("cumtime")
+        stream = sys.stderr if outputting_json_stdout or outputting_sarif_stdout else sys.stdout
+        stats = pstats.Stats(cp, stream=stream).sort_stats("cumtime")
         stats.print_stats()
 
     if args.timing:
         from slither.utils.timing import PhaseTimer
 
-        # Skip text output when JSON goes to stdout to avoid corruption
-        if not outputting_json_stdout:
+        # Keep stdout machine-readable when emitting a report.
+        if not (outputting_json_stdout or outputting_sarif_stdout):
             print("\n" + PhaseTimer.get().report_text())
 
     fail_on = FailOnLevel(args.fail_on)
