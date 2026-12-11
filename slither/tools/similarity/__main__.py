@@ -3,13 +3,10 @@
 import argparse
 import logging
 import sys
+from importlib import metadata
 
 from crytic_compile import cryticparser
 
-from slither.tools.similarity.info import info
-from slither.tools.similarity.test import test
-from slither.tools.similarity.train import train
-from slither.tools.similarity.plot import plot
 
 logging.basicConfig()
 logger = logging.getLogger("Slither-simil")
@@ -56,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--version",
         help="displays the current version",
-        version="0.0",
+        version=metadata.version("slither-analyzer"),
         action="version",
     )
 
@@ -87,12 +84,20 @@ def main() -> None:
     mode = args.mode
 
     if mode == "info":
+        from slither.tools.similarity.info import info
+
         info(args)
     elif mode == "train":
+        from slither.tools.similarity.train import train
+
         train(args)
     elif mode == "test":
+        from slither.tools.similarity.test import test
+
         test(args)
     elif mode == "plot":
+        from slither.tools.similarity.plot import plot
+
         plot(args)
     else:
         to_log = f"Invalid mode!. It should be one of these: {', '.join(modes)}"
