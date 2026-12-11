@@ -151,7 +151,6 @@ ignore = [
     "E741",     # ambiguous-variable-name (14 issues)
     "RUF012",   # mutable-class-default (12 issues)
     "E731",     # lambda-assignment (11 issues)
-    "F821",     # undefined-name (3 issues - might be false positives)
     "B011",     # assert-false (1 issue)
     "B020",     # loop-variable-overrides-iterator (1 issue)
     "B026",     # star-arg-unpacking-after-keyword-arg (1 issue)
