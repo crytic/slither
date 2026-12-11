@@ -25,6 +25,7 @@ from slither.core.solidity_types.type import Type
 from slither.core.cfg.node import NodeType
 from slither.core.variables.state_variable import StateVariable
 from slither.core.variables.structure_variable import StructureVariable
+from slither.core.expressions.expression import Expression
 from slither.core.expressions import (
     AssignmentOperation,
     Literal,
@@ -648,7 +649,7 @@ class SlitherReadStorage:
         return None
 
     def find_hardcoded_slot_in_exp(
-        self, exp: "Expression", contract: Contract
+        self, exp: Expression, contract: Contract
     ) -> StateVariable | None:
         """
         Parses an expression to see if it contains a sload from a literal storage slot,
