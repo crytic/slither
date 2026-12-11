@@ -1,11 +1,7 @@
-import logging
-import os
 from argparse import ArgumentParser
 from pathlib import Path
 
 from slither.utils.command_line import defaults_flag_in_config
-
-logger = logging.getLogger("Slither")
 
 
 def init_parser(parser: ArgumentParser, always_enable_codex: bool = False) -> None:
@@ -19,7 +15,7 @@ def init_parser(parser: ArgumentParser, always_enable_codex: bool = False) -> No
     Returns:
 
     """
-    group_codex = parser.add_argument_group("Codex (https://beta.openai.com/docs/guides/code)")
+    group_codex = parser.add_argument_group("OpenAI documentation generation")
 
     if not always_enable_codex:
         group_codex.add_argument(
@@ -45,22 +41,22 @@ def init_parser(parser: ArgumentParser, always_enable_codex: bool = False) -> No
 
     group_codex.add_argument(
         "--codex-model",
-        help="Name of the Codex model to use (affects pricing).  Defaults to 'text-davinci-003'",
+        help="OpenAI model to use (default: %(default)s)",
         action="store",
         default=defaults_flag_in_config["codex_model"],
     )
 
     group_codex.add_argument(
         "--codex-temperature",
-        help="Temperature to use with Codex.  Lower number indicates a more precise answer while higher numbers return more creative answers.  Defaults to 0",
-        action="store",
+        help="Sampling temperature (default: %(default)s)",
+        type=float,
         default=defaults_flag_in_config["codex_temperature"],
     )
 
     group_codex.add_argument(
         "--codex-max-tokens",
-        help="Maximum amount of tokens to use on the response.  This number plus the size of the prompt can be no larger than the limit (4097 for text-davinci-003)",
-        action="store",
+        help="Maximum number of output tokens (default: %(default)s)",
+        type=int,
         default=defaults_flag_in_config["codex_max_tokens"],
     )
 
@@ -70,33 +66,6 @@ def init_parser(parser: ArgumentParser, always_enable_codex: bool = False) -> No
         action="store",
         default=None,
     )
-
-
-# TODO: investigate how to set the correct return type
-# So that the other modules can work with openai
-def openai_module():  # type: ignore
-    """
-    Return the openai module
-    Consider checking the usage of open (slither.codex_enabled) before using this function
-
-    Returns:
-        Optional[the openai module]
-    """
-    try:
-        import openai
-
-        api_key = os.getenv("OPENAI_API_KEY")
-        if api_key is None:
-            logger.info(
-                "Please provide an Open API Key in OPENAI_API_KEY (https://beta.openai.com/account/api-keys)"
-            )
-            return None
-        openai.api_key = api_key
-    except ImportError:
-        logger.info("OpenAI was not installed")  # type: ignore
-        logger.info('run "pip install openai"')
-        return None
-    return openai
 
 
 def log_codex(filename: str, prompt: str) -> None:

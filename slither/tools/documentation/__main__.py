@@ -1,6 +1,10 @@
+from __future__ import annotations
+
 import argparse
 import logging
+import os
 import uuid
+from typing import TYPE_CHECKING
 from crytic_compile import cryticparser
 from slither import Slither
 from slither.core.compilation_unit import SlitherCompilationUnit
@@ -8,6 +12,9 @@ from slither.core.declarations import Function
 
 from slither.formatters.utils.patches import create_patch, apply_patch, create_diff
 from slither.utils import codex
+
+if TYPE_CHECKING:
+    from openai import OpenAI
 
 logging.basicConfig()
 logging.getLogger("Slither").setLevel(logging.INFO)
@@ -21,7 +28,7 @@ def parse_args() -> argparse.Namespace:
     :return: Returns the arguments for the program.
     """
     parser = argparse.ArgumentParser(
-        description="Auto-generate NatSpec documentation for every function using OpenAI Codex.",
+        description="Generate NatSpec documentation for Solidity functions using OpenAI.",
         usage="slither-documentation filename",
     )
 
@@ -47,8 +54,8 @@ def parse_args() -> argparse.Namespace:
 
     parser.add_argument(
         "--retry",
-        help="Retry failed query (default 1). Each retry increases the temperature by 0.1",
-        action="store",
+        help="Maximum attempts per function (default: %(default)s). Each retry increases the temperature by 0.1.",
+        type=int,
         default=1,
     )
 
@@ -77,7 +84,7 @@ def _use_tab(char: str) -> bool | None:
     return None
 
 
-def _post_processesing(
+def _format_natspec(
     answer: str, starting_column: int, use_tab: bool | None, force_and_stopped: bool
 ) -> str | None:
     """
@@ -120,24 +127,9 @@ def _post_processesing(
     return answer_lines[0]
 
 
-def _handle_codex(
-    answer: dict, starting_column: int, use_tab: bool | None, force: bool
-) -> str | None:
-    if "choices" in answer:
-        if answer["choices"]:
-            if "text" in answer["choices"][0]:
-                has_stopped = answer["choices"][0].get("finish_reason", "") == "stop"
-                answer_processed = _post_processesing(
-                    answer["choices"][0]["text"], starting_column, use_tab, force and has_stopped
-                )
-                if answer_processed is None:
-                    return None
-                return answer_processed
-    return None
-
-
 def _handle_function(
     function: Function,
+    client: OpenAI,
     overwrite: bool,
     all_patches: dict,
     logging_file: str | None,
@@ -151,14 +143,13 @@ def _handle_function(
         or function.is_constructor_variables
     ):
         return overwrite
-    prompt = "Create a natpsec documentation for this solidity code with only notice and dev.\n"
+    instructions = "Return one Solidity NatSpec /** ... */ comment using only @notice and @dev."
     srcmap = function.source_mapping
     src = function.compilation_unit.core.source_code[srcmap.filename.absolute]
     first_char_index = len(
         src.encode("utf8")[: srcmap.start].decode("utf8")
     )  # convert byte offset to char offset
     prev_char = src[first_char_index - 1]
-    prompt += srcmap.content
 
     use_tab = _use_tab(prev_char)
     if use_tab is None and srcmap.starting_column > 1:
@@ -167,31 +158,29 @@ def _handle_function(
             logger.info("Disable overwrite to avoid mistakes")
             overwrite = False
 
-    openai = codex.openai_module()  # type: ignore
-    if openai is None:
-        raise ImportError
-
     if logging_file:
-        codex.log_codex(logging_file, "Q: " + prompt)
+        codex.log_codex(logging_file, f"Q: {instructions}\n{srcmap.content}")
 
-    tentative = 0
     answer_processed: str | None = None
-    while tentative < retry:
-        tentative += 1
-
-        answer = openai.Completion.create(  # type: ignore
-            prompt=prompt,
+    for attempt in range(retry):
+        answer = client.responses.create(
+            instructions=instructions,
+            input=srcmap.content,
             model=slither.codex_model,
-            temperature=min(slither.codex_temperature + tentative * 0.1, 1),
-            max_tokens=slither.codex_max_tokens,
+            temperature=min(slither.codex_temperature + attempt * 0.1, 1),
+            max_output_tokens=slither.codex_max_tokens,
+            store=False,
         )
 
         if logging_file:
             codex.log_codex(logging_file, "A: " + str(answer))
 
-        answer_processed = _handle_codex(answer, srcmap.starting_column, use_tab, force)
-        if answer_processed:
-            break
+        if answer.status == "completed":
+            answer_processed = _format_natspec(
+                answer.output_text, srcmap.starting_column, use_tab, force
+            )
+            if answer_processed:
+                break
 
         logger.info(
             f"Codex could not generate a well formatted answer for {function.canonical_name}"
@@ -210,6 +199,7 @@ def _handle_function(
 
 def _handle_compilation_unit(
     slither: Slither,
+    client: OpenAI,
     compilation_unit: SlitherCompilationUnit,
     overwrite: bool,
     force: bool,
@@ -242,7 +232,7 @@ def _handle_compilation_unit(
 
         for function in functions_target:
             overwrite = _handle_function(
-                function, overwrite, all_patches, logging_file, slither, retry, force
+                function, client, overwrite, all_patches, logging_file, slither, retry, force
             )
 
         # all_patches["patches"] should have only 1 file
@@ -271,22 +261,28 @@ def _handle_compilation_unit(
 def main() -> None:
     args = parse_args()
 
+    try:
+        from openai import OpenAI
+    except ImportError as exc:
+        raise SystemExit("Install the OpenAI SDK with 'pip install openai'.") from exc
+    if not os.getenv("OPENAI_API_KEY"):
+        raise SystemExit("Set OPENAI_API_KEY to generate NatSpec documentation.")
+
     logger.info("This tool is a WIP, use it with cautious")
     logger.info("Be aware of OpenAI ToS: https://openai.com/api/policies/terms/")
     slither = Slither(args.project, **vars(args))
 
-    try:
+    with OpenAI(organization=slither.codex_organization) as client:
         for compilation_unit in slither.compilation_units:
             _handle_compilation_unit(
                 slither,
+                client,
                 compilation_unit,
                 args.overwrite,
                 args.force_answer_parsing,
-                int(args.retry),
+                args.retry,
                 args.include_tests,
             )
-    except ImportError:
-        pass
 
 
 if __name__ == "__main__":
