@@ -226,9 +226,9 @@ def output_results_to_markdown(
         for result in results:
             print(" - [ ] ID-" + f"{counter}")
             counter = counter + 1
-            print(result["markdown"])
-            if result["first_markdown_element"]:
-                print(result["first_markdown_element"])
+            print(result.get("markdown", result["description"]))
+            if first_element := result.get("first_markdown_element"):
+                print(first_element)
                 print("\n")
         if additional:
             print(f"**More results were found, check [{checklistlimit}]({checklistlimit})**")
