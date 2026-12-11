@@ -105,11 +105,12 @@ contract Game {
     uint reward_determining_number;
 
     function guessing() external{
-      reward_determining_number = uint256(block.blockhash(10000)) % 10;
+      reward_determining_number = uint256(blockhash(block.number - 1)) % 10;
     }
 }
 ```
-Eve is a miner. Eve calls `guessing` and re-orders the block containing the transaction.
+Any contract running in the same block reads the same `blockhash(block.number - 1)`.
+Eve calls `guessing` from a contract that computes the value first and proceeds only when it is the winning one.
 As a result, Eve wins the game."""
     # endregion wiki_exploit_scenario
 
