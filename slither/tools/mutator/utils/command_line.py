@@ -11,7 +11,7 @@ def output_mutators(mutators_classes: list[type[AbstractMutator]]) -> None:
     table = MyPrettyTable(["Num", "Name", "What it Does"])
 
     # Sort by class
-    mutators_list = sorted(mutators_list, key=lambda element: (element[0]))
+    mutators_list = sorted(mutators_list, key=lambda element: element[0])
     idx = 1
     for argument, help_info in mutators_list:
         table.add_row([str(idx), argument, help_info])
