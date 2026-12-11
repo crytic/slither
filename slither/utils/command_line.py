@@ -153,7 +153,7 @@ def output_to_markdown(
         printers_list.append((argument, help_info))
 
     # Sort by impact, confidence, and name
-    printers_list = sorted(printers_list, key=lambda element: (element[0]))
+    printers_list = sorted(printers_list, key=lambda element: element[0])
     idx = 1
     for argument, help_info in printers_list:
         print(f"{idx} | `{argument}` | {help_info}")
@@ -361,7 +361,7 @@ def output_printers(printer_classes: list[type[AbstractPrinter]]) -> None:
     table = MyPrettyTable(["Num", "Printer", "What it Does"])
 
     # Sort by impact, confidence, and name
-    printers_list = sorted(printers_list, key=lambda element: (element[0]))
+    printers_list = sorted(printers_list, key=lambda element: element[0])
     idx = 1
     for argument, help_info in printers_list:
         # Clean multi line HELP info
@@ -380,7 +380,7 @@ def output_printers_json(printer_classes: list[type[AbstractPrinter]]) -> list[d
         printers_list.append((argument, help_info))
 
     # Sort by name
-    printers_list = sorted(printers_list, key=lambda element: (element[0]))
+    printers_list = sorted(printers_list, key=lambda element: element[0])
     idx = 1
     table = []
     for argument, help_info in printers_list:
