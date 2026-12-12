@@ -11,8 +11,10 @@ from slither.core.variables.variable import Variable
 from slither.visitors.expression.export_values import ExportValues
 from slither.core.declarations import Contract, Function
 from slither.core.declarations.solidity_variables import SolidityFunction
+from slither.core.variables.local_variable import LocalVariable
 from slither.core.variables.state_variable import StateVariable
 from slither.core.expressions import CallExpression, NewContract
+from slither.slithir.operations import Assignment, InternalCall, LibraryCall, Return
 
 
 def _is_valid_type(v: StateVariable) -> bool:
@@ -64,6 +66,25 @@ def _constant_initial_expression(v: Variable) -> bool:
     return all(val in valid_solidity_function or _is_constant_var(val) for val in values)
 
 
+def _storage_referenced(function: Function) -> set[StateVariable]:
+    """State variables bound to a storage reference in function, which a constant cannot be"""
+    referenced = set()
+    for ir in function.slithir_operations:
+        if isinstance(ir, LibraryCall) and ir.names:
+            # SlithIR does not reorder named library call arguments to match the parameters
+            continue
+        if isinstance(ir, (InternalCall, LibraryCall)) and isinstance(ir.function, Function):
+            pairs = zip(ir.function.parameters, ir.arguments, strict=False)
+        elif isinstance(ir, Assignment) and isinstance(ir.lvalue, LocalVariable):
+            pairs = [(ir.lvalue, ir.rvalue)]
+        elif isinstance(ir, Return):
+            pairs = zip(function.returns, ir.values, strict=False)
+        else:
+            continue
+        referenced.update(v for ref, v in pairs if ref.is_storage and isinstance(v, StateVariable))
+    return referenced
+
+
 class UnchangedStateVariables:
     """
     Find state variables that could be declared as constant or immutable (not written after deployment).
@@ -106,7 +127,9 @@ class UnchangedStateVariables:
             variables_written = []
             constructor_variables_written = []
             variables_initialized = []
+            storage_referenced: set[StateVariable] = set()
             for f in all_functions:
+                storage_referenced |= _storage_referenced(f)
                 if f.is_constructor_variables:
                     variables_initialized.extend(f.state_variables_written)
                 elif f.is_constructor:
@@ -114,7 +137,7 @@ class UnchangedStateVariables:
                 else:
                     variables_written.extend(f.state_variables_written)
 
-            for v in valid_candidates:
+            for v in valid_candidates - storage_referenced:
                 if v not in variables_written:
                     if _constant_initial_expression(v) and v not in constructor_variables_written:
                         self.constant_candidates.append(v)
