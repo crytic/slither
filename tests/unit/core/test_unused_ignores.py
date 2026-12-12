@@ -39,6 +39,42 @@ def test_unused_ignore_detection(solc_binary_path) -> None:
     assert "reentrancy-eth" in unused_detectors, "Expected reentrancy-eth to be unused"
 
 
+def test_unused_ignore_reported_once(solc_binary_path) -> None:
+    """Test that each unused directive is reported once, not once per time its file is added."""
+    solc_path = solc_binary_path("0.8.10")
+
+    test_content = """
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.10;
+
+contract ReportedOnce {
+    // slither-disable-next-line reentrancy-eth
+    uint public x;
+
+    // slither-disable-start reentrancy-eth
+    function f() external {}
+    // slither-disable-end reentrancy-eth
+}
+"""
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        test_file = os.path.join(tmpdir, "reported_once.sol")
+        with open(test_file, "w") as f:
+            f.write(test_content)
+
+        slither = Slither(test_file, solc=solc_path)
+        slither.warn_unused_ignores = True
+        slither.register_detector(NamingConvention)
+        slither.run_detectors()
+
+        unused = slither.get_unused_ignore_comments()
+
+        assert sorted((item["line"], item["comment_type"]) for item in unused) == [
+            (6, "next-line"),
+            (9, "start"),
+        ]
+
+
 def test_all_ignores_used(solc_binary_path) -> None:
     """Test that when all ignore comments are used, none are reported as unused."""
     solc_path = solc_binary_path("0.8.10")
