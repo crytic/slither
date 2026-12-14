@@ -4,6 +4,7 @@ from slither import Slither
 from slither.core.declarations import Function, CustomErrorTopLevel, EventTopLevel
 from slither.core.solidity_types.type_alias import TypeAliasTopLevel, TypeAliasContract
 from slither.core.variables.top_level_variable import TopLevelVariable
+from slither.utils.source_mapping import get_definition
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 SRC_MAPPING_TEST_ROOT = Path(TEST_DATA_DIR, "src_mapping")
@@ -194,3 +195,32 @@ def test_references_self_identifier():
     assert len(a.references) == 1
     lines = _sort_references_lines(a.references)
     assert lines == [4]
+
+
+def test_get_definition_with_non_ascii_source(solc_binary_path):
+    """
+    Source mapping offsets are byte offsets. get_definition must not slice
+    the decoded source by those offsets, or every definition after a
+    non-ASCII character is shifted.
+    """
+    solc_path = solc_binary_path("0.8.24")
+    file = Path(SRC_MAPPING_TEST_ROOT, "NonAscii.sol")
+    slither = Slither(file.as_posix(), solc=solc_path)
+    source_bytes = file.read_bytes()
+
+    contract = slither.contracts[0]
+    assert contract.source_mapping.content.startswith("contract A {")
+
+    definition = get_definition(contract, slither.crytic_compile)
+    assert definition.start == source_bytes.index(b"contract A") + len(b"contract ")
+    assert definition.txt.startswith("contract A {")
+
+    state_variable = contract.state_variables[0]
+    definition = get_definition(state_variable, slither.crytic_compile)
+    assert definition.start == source_bytes.index(b"uint256 public x") + len(b"uint256 public ")
+    assert definition.txt.startswith("uint256 public x")
+
+    function = contract.functions[0]
+    definition = get_definition(function, slither.crytic_compile)
+    assert definition.start == source_bytes.index(b"function f") + len(b"function ")
+    assert definition.txt.startswith("function f() public {")

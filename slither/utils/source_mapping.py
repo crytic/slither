@@ -14,30 +14,37 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Sour
         raise SlitherError(f"get_definition_generic not implemented for {type(target)}") from exc
 
     file_content = crytic_compile.src_content_for_file(target.source_mapping.filename.absolute)
-    txt = file_content[
+    # Source mapping offsets are byte offsets, not character offsets. Slicing
+    # the decoded text directly misaligns every definition that follows a
+    # non-ASCII character, so search the UTF-8 encoding instead, as
+    # Source.content does.
+    file_content_bytes = file_content.encode("utf8")
+    txt_bytes = file_content_bytes[
         target.source_mapping.start : target.source_mapping.start + target.source_mapping.length
     ]
+    pattern_bytes = pattern.encode("utf8")
 
-    start_offset = txt.find(pattern) + 1  # remove the space
+    start_offset = txt_bytes.find(pattern_bytes) + 1  # remove the space
 
     starting_line, starting_column = crytic_compile.get_line_from_offset(
         target.source_mapping.filename, target.source_mapping.start + start_offset
     )
 
     ending_line, ending_column = crytic_compile.get_line_from_offset(
-        target.source_mapping.filename, target.source_mapping.start + start_offset + len(pattern)
+        target.source_mapping.filename,
+        target.source_mapping.start + start_offset + len(pattern_bytes),
     )
 
     s = Source(target.source_mapping.compilation_unit)
     s.start = target.source_mapping.start + start_offset
-    s.length = len(pattern)
+    s.length = len(pattern_bytes)
     s.filename = target.source_mapping.filename
     s.is_dependency = target.source_mapping.is_dependency
     s.lines = list(range(starting_line, ending_line + 1))
     s.starting_column = starting_column
     s.ending_column = ending_column
     s.end = s.start + s.length
-    s.txt = txt
+    s.txt = txt_bytes.decode("utf8")
     return s
 
 
