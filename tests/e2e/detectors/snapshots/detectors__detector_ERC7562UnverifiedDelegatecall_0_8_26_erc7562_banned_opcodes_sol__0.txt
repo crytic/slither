@@ -1,0 +1,15 @@
+LowLevelDelegatecallAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#271-278) reaches an unverified external delegatecall during validation of LowLevelDelegatecallAccount (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(abi.encodeWithSignature(noop())) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#276)
+
+UnresolvedLibraryPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#259-265) reaches an unverified external delegatecall during validation of UnresolvedLibraryPaymaster (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- (ok,None) = UNRESOLVED_LIB_IMPL.delegatecall() (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#253)
+
+ModifierDelegatecallPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#321-327) reaches an unverified external delegatecall during validation of ModifierDelegatecallPaymaster (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(bytes()) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#317)
+
+AssemblyDelegatecallAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#299-311) reaches an unverified external delegatecall during validation of AssemblyDelegatecallAccount (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- ok_validateUserOp_asm_0 = delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)(gas()(),target,0,0,0,0) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#307)
+
+AbstractVirtualAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#333-338) reaches an unverified external delegatecall during validation of VirtualDelegatecallChild (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(bytes()) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.8.26/erc7562_banned_opcodes.sol#363)
+

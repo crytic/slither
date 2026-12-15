@@ -1,0 +1,12 @@
+LowLevelDelegateAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#42-46) reaches an unverified external delegatecall during validation of LowLevelDelegateAccount (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(bytes()) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#44)
+
+AssemblyDelegatecallAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#50-58) reaches an unverified external delegatecall during validation of AssemblyDelegatecallAccount (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- INLINE ASM (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#53-56)
+
+AbstractVirtualLegacy.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#83-85) reaches an unverified external delegatecall during validation of VirtualDelegatecallChild (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(bytes()) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#99)
+
+ModifierDelegateAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#77-79) reaches an unverified external delegatecall during validation of ModifierDelegateAccount (callee not resolved in this compilation unit via low-level call, inline assembly, or library call):
+	- target.delegatecall(bytes()) (tests/e2e/detectors/test_data/erc7562-unverified-delegatecall/0.5.16/erc7562_banned_opcodes.sol#73)
+

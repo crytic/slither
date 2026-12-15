@@ -1,0 +1,70 @@
+PublicLibraryPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#238-244) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of PublicLibraryPaymaster:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#233)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches ORIGIN (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- require(bool,string)(tx.origin == userOp.sender,bundler) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#135)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches COINBASE (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += uint160(address(block.coinbase)) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#137)
+
+OriginPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#183-191) reaches ORIGIN (banned by ERC-7562 OP-011) during validation of OriginPaymaster, OriginPaymasterChild:
+	- require(bool,string)(allowedBundlers[tx.origin],bundler) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#189)
+
+AssemblyAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#116-126) reaches ORIGIN (banned by ERC-7562 OP-011) during validation of AssemblyAccount:
+	- o_validateUserOp_asm_0 = origin()() (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#122)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches BLOBHASH (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += uint256(blobhash(uint256)(0)) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#143)
+
+BasePaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#44-51) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of TimestampPaymaster:
+	- context = abi.encode(userOp.sender,maxCost,block.timestamp) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#71)
+	- validationData = _pack(uint48(block.timestamp + 86400),uint48(block.timestamp)) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#72)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches SELFDESTRUCT (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- selfdestruct(address)(address(userOp.sender)) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#146)
+
+ModifierPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#89-96) reaches NUMBER (banned by ERC-7562 OP-011) during validation of ModifierPaymaster:
+	- require(bool,string)(block.number < deadline,expired) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#85)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches GASLIMIT (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += block.gaslimit (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#139)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches BASEFEE (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += block.basefee (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#140)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches GASPRICE (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc = tx.gasprice (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#136)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches BLOCKHASH (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += uint256(blockhash(uint256)(1)) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#142)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches NUMBER (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += block.number (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#141)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches BLOBBASEFEE (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += block.blobbasefee (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#144)
+
+AssemblyAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#116-126) reaches BALANCE (allowed by ERC-7562 OP-080 only if the entity is staked) during validation of AssemblyAccount:
+	- b_validateUserOp_asm_0 = selfbalance()() (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#123)
+
+AbstractVirtualAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#333-338) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of VirtualOpcodeChild:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#352)
+
+AssemblyAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#116-126) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of AssemblyAccount:
+	- t_validateUserOp_asm_0 = timestamp()() (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#121)
+
+LibraryPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#103-109) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of LibraryPaymaster:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#36)
+
+SelfBalanceAssemblyAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#369-376) reaches BALANCE (allowed by ERC-7562 OP-080 only if the entity is staked) during validation of SelfBalanceAssemblyAccount:
+	- validationData = selfbalance()() (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#374)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches PREVRANDAO (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
+	- acc += block.prevrandao (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#138)
+
+KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches BALANCE (allowed by ERC-7562 OP-080 only if the entity is staked) during validation of KitchenSinkAccount:
+	- missingAccountFunds > address(this).balance (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#145)
+
+RecursiveAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#212-217) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of RecursiveAccount:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#221)
+
