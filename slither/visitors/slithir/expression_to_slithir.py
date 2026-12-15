@@ -522,6 +522,15 @@ class ExpressionToSlithIR(ExpressionVisitor):
     def _post_member_access(self, expression: MemberAccess) -> None:
         expr = get(expression.expression)
 
+        # Member access on an array literal, e.g. [a, b, c].method() with a using-for
+        # binding. Materialize the literal like _post_index_access does for [0,1][x].
+        if isinstance(expr, list):
+            init_array_val = TemporaryVariable(self._node)
+            init_op = InitArray(expr, init_array_val)
+            init_op.set_expression(expression)
+            self._result.append(init_op)
+            expr = init_array_val
+
         # Look for type(X).max / min
         # Because we looked at the AST structure, we need to look into the nested expression
         # Hopefully this is always on a direct sub field, and there is no weird construction
