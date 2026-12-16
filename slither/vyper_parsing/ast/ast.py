@@ -241,7 +241,7 @@ def parse_expr(raw: dict) -> Expr:
 
 
 # This is done for convenience so we can call `UnaryOperationType.get_type` during expression parsing.
-unop_ast_type_to_op_symbol = {"Not": "!", "USub": "-"}
+unop_ast_type_to_op_symbol = {"Not": "!", "USub": "-", "Invert": "~"}
 
 
 def parse_unary_op(raw: dict) -> UnaryOp:
@@ -259,8 +259,9 @@ binop_ast_type_to_op_symbol = {
     "Mod": "%",
     "BitAnd": "&",
     "BitOr": "|",
-    "Shr": "<<",
-    "Shl": ">>",
+    "BitXor": "^",
+    "LShift": "<<",
+    "RShift": ">>",
     "NotEq": "!=",
     "Eq": "==",
     "LtE": "<=",
@@ -378,13 +379,14 @@ aug_assign_ast_type_to_op_symbol = {
     "Add": "+=",
     "Mult": "*=",
     "Sub": "-=",
-    "Div": "-=",
+    "Div": "/=",
     "Pow": "**=",
     "Mod": "%=",
     "BitAnd": "&=",
     "BitOr": "|=",
-    "Shr": "<<=",
-    "Shl": ">>=",
+    "BitXor": "^=",
+    "LShift": "<<=",
+    "RShift": ">>=",
 }
 
 
