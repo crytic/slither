@@ -31,6 +31,11 @@ class ArrayType(Type):
             if not isinstance(length, Literal):
                 cf = ConstantFolding(length, "uint256")
                 length = cf.result()
+            if isinstance(length.value, int):
+                # Parser-built Literals keep the source string; normalizing int values
+                # keeps Literal/ArrayType equality consistent with parsed array types
+                # (e.g. uint256[3]) so using_for lookups work on built arrays too.
+                length = Literal(str(length.value), length.type, length.subdenomination)
             self._length_value: Literal | None = length
         else:
             self._length_value = None
