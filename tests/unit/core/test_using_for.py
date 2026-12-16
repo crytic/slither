@@ -134,3 +134,32 @@ def test_using_for_constant_folding(slither_from_solidity_source) -> None:
             if isinstance(ir, LibraryCall) and ir.function_name == "add":
                 found = True
         assert found
+
+
+def test_using_for_inherited_same_type(solc_binary_path) -> None:
+    """Two bases attach different libraries to the same type; the derived contract keeps both."""
+    solc_path = solc_binary_path("0.8.15")
+    slither = Slither(
+        Path(USING_FOR_TEST_DATA_DIR, "using-for-inherited-same-type-0.8.0.sol").as_posix(),
+        solc=solc_path,
+        disallow_partial=True,
+    )
+    contract_c = slither.get_contract_from_name("C")[0]
+    for function_name, library, library_function in (
+        ("callA(bytes32)", "LibA", "a"),
+        ("callB(bytes32)", "LibB", "b"),
+    ):
+        function = contract_c.get_function_from_full_name(function_name)
+        assert any(
+            isinstance(ir, LibraryCall)
+            and ir.destination == library
+            and ir.function_name == library_function
+            for ir in function.all_slithir_operations()
+        )
+
+    # The lists of the base contracts are left as declared.
+    for contract_name, library in (("A", "LibA"), ("B", "LibB")):
+        base = slither.get_contract_from_name(contract_name)[0]
+        assert [[str(item) for item in attached] for attached in base.using_for.values()] == [
+            [library]
+        ]
