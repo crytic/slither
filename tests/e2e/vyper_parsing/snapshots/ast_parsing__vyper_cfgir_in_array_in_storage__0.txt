@@ -1,0 +1,17 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+x == self.stored[1] || x == self.stored[0]
+
+IRs:
+REF_0(uint256) -> stored[1]
+TMP_0(bool) = x == REF_0
+REF_1(uint256) -> stored[0]
+TMP_1(bool) = x == REF_1
+TMP_2(bool) = TMP_0 || TMP_1
+RETURN TMP_2"];
+}
