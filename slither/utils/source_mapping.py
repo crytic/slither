@@ -1,3 +1,5 @@
+import re
+
 from crytic_compile import CryticCompile
 from slither.core.declarations import (
     Contract,
@@ -24,7 +26,15 @@ def get_definition(target: SourceMapping, crytic_compile: CryticCompile) -> Sour
     ]
     pattern_bytes = pattern.encode("utf8")
 
-    start_offset = txt_bytes.find(pattern_bytes) + 1  # remove the space
+    pattern_offset = txt_bytes.find(pattern_bytes)
+    if pattern_offset == -1 and pattern_bytes.startswith(b" "):
+        # The name may be separated from the preceding keyword by a newline,
+        # tab, or other whitespace instead of the single space in the pattern.
+        match = re.search(rb"(?<!\S)" + re.escape(pattern_bytes[1:]) + rb"(?!\w)", txt_bytes)
+        pattern_offset = match.start() - 1 if match else -1
+    # Remove the separator; if the pattern is absent, fall back to the start
+    # of the declaration instead of silently deriving an offset from -1.
+    start_offset = pattern_offset + 1 if pattern_offset != -1 else 0
 
     starting_line, starting_column = crytic_compile.get_line_from_offset(
         target.source_mapping.filename, target.source_mapping.start + start_offset

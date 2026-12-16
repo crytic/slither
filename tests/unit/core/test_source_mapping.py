@@ -209,18 +209,28 @@ def test_get_definition_with_non_ascii_source(solc_binary_path):
     source_bytes = file.read_bytes()
 
     contract = slither.contracts[0]
-    assert contract.source_mapping.content.startswith("contract A {")
+    assert contract.source_mapping.content.startswith("contract\nA {")
 
     definition = get_definition(contract, slither.crytic_compile)
-    assert definition.start == source_bytes.index(b"contract A") + len(b"contract ")
-    assert definition.txt.startswith("contract A {")
+    assert definition.start == source_bytes.index(b"\nA {") + 1
+    assert definition.end == definition.start + len(b" A")
+    assert definition.lines == [6]
+    assert (definition.starting_column, definition.ending_column) == (1, 3)
+    assert definition.txt.startswith("contract\nA {")
 
     state_variable = contract.state_variables[0]
     definition = get_definition(state_variable, slither.crytic_compile)
-    assert definition.start == source_bytes.index(b"uint256 public x") + len(b"uint256 public ")
-    assert definition.txt.startswith("uint256 public x")
+    assert definition.start == source_bytes.index(b"\n    x;") + len(b"\n    ")
+    assert definition.end == definition.start + len(b" x")
+    assert definition.lines == [9]
+    assert (definition.starting_column, definition.ending_column) == (5, 7)
+    assert definition.txt.startswith("uint256 public\n    x")
 
     function = contract.functions[0]
     definition = get_definition(function, slither.crytic_compile)
-    assert definition.start == source_bytes.index(b"function f") + len(b"function ")
-    assert definition.txt.startswith("function f() public {")
+    assert definition.start == source_bytes.index(b"function\tf") + len(b"function\t")
+    assert definition.end == definition.start + len(b" f")
+    assert definition.lines == [11]
+    # Columns are byte-based, so the inline non-ASCII comment shifts them.
+    assert (definition.starting_column, definition.ending_column) == (30, 32)
+    assert definition.txt.startswith("function\tf() public {")
