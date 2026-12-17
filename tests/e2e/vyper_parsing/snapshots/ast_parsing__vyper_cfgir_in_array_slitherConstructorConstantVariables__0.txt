@@ -1,0 +1,9 @@
+digraph{
+0[label="Node Type: OTHER_ENTRYPOINT 0
+
+EXPRESSION:
+ALLOWED = (1,2)
+
+IRs:
+ALLOWED(uint256[2]) = ['1(uint256)', '2(uint256)']"];
+}

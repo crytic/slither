@@ -353,7 +353,7 @@ def parse_expression(
                     "Dynamic arrays are not supported in comparison operators"
                 )
             if is_tuple or is_array:
-                length = len(rhs.expressions) if is_tuple else rhs.value.type.length_value.value
+                length = len(rhs.expressions) if is_tuple else int(str(rhs.value.type.length_value))
                 inner_op = (
                     BinaryOperationType.get_type("!=")
                     if expression.op == "NotIn"
