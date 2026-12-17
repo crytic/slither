@@ -462,6 +462,23 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         def resolve_remapping_and_renaming(contract_parser: ContractSolc, want: str) -> Contract:
             contract_name = contract_parser.remapping[want]
+            expected_names = {contract_name}
+            expected_name = contract_name
+            renaming_map = contract_parser.underlying_contract.file_scope.renaming
+            while expected_name in renaming_map:
+                expected_name = renaming_map[expected_name]
+                if expected_name in expected_names:
+                    break
+                expected_names.add(expected_name)
+
+            # Prefer exact AST node ID lookup when it matches the expected contract name (e.g.,
+            # when a transitively imported library or contract with the same name overwrote
+            # file_scope.contracts). Keep name-based fallback for remapped IDs (e.g., Truffle).
+            if want in self._contracts_by_id:
+                by_id = self._contracts_by_id[want]
+                if by_id != contract_parser.underlying_contract and by_id.name in expected_names:
+                    return by_id
+
             target = None
             # For contracts that are imported and aliased e.g. 'import {A as B} from "./C.sol"',
             # we look through the imports's (`Import`) renaming to find the original contract name
@@ -705,6 +722,7 @@ class SlitherCompilationUnitSolc(CallerContextExpression):
 
         for lib in libraries:
             lib.analyze_using_for()
+            lib.set_is_analyzed(True)
 
         while contracts_to_be_analyzed:
             contract = contracts_to_be_analyzed[0]
