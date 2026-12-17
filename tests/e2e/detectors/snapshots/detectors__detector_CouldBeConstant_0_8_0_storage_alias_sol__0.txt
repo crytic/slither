@@ -1,0 +1,6 @@
+StorageAlias._namedStorageArg (tests/e2e/detectors/test_data/constable-states/0.8.0/storage_alias.sol#83) should be constant 
+
+StorageAlias._namedMemoryArg (tests/e2e/detectors/test_data/constable-states/0.8.0/storage_alias.sol#80) should be constant 
+
+StorageAlias._plainRead (tests/e2e/detectors/test_data/constable-states/0.8.0/storage_alias.sol#79) should be constant 
+
