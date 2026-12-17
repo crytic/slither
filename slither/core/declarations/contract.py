@@ -966,7 +966,7 @@ class Contract(SourceMapping):
         """
         return next((st for st in self.structures if st.canonical_name == structure_name), None)
 
-    def get_event_from_signature(self, event_signature: str) -> Optional["Event"]:
+    def get_event_from_signature(self, event_signature: str) -> Optional["EventContract"]:
         """
             Return an event from a signature
         Args:
@@ -976,7 +976,7 @@ class Contract(SourceMapping):
         """
         return next((e for e in self.events if e.full_name == event_signature), None)
 
-    def get_event_from_canonical_name(self, event_canonical_name: str) -> Optional["Event"]:
+    def get_event_from_canonical_name(self, event_canonical_name: str) -> Optional["EventContract"]:
         """
             Return an event from a canonical name
         Args:

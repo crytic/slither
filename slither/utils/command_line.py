@@ -59,7 +59,7 @@ defaults_flag_in_config = {
     "fail_on": FailOnLevel.PEDANTIC,
     "json": None,
     "sarif": None,
-    "json-types": ",".join(DEFAULT_JSON_OUTPUT_TYPES),
+    "json-types": None,
     "disable_color": False,
     "filter_paths": None,
     "include_paths": None,
@@ -97,14 +97,18 @@ def read_config_file(args: argparse.Namespace) -> None:
         try:
             with open(args.config_file, encoding="utf8") as f:
                 config = json.load(f)
+                if not isinstance(config, dict):
+                    logger.error(red(f"Expected a JSON object in {args.config_file}"))
+                    return
                 for key, elem in config.items():
                     if key not in defaults_flag_in_config:
                         logger.info(
                             yellow(f"{args.config_file} has an unknown key: {key} : {elem}")
                         )
                         continue
-                    if getattr(args, key) == defaults_flag_in_config[key]:
-                        setattr(args, key, elem)
+                    dest = key.replace("-", "_")
+                    if getattr(args, dest) == defaults_flag_in_config[key]:
+                        setattr(args, dest, elem)
         except json.decoder.JSONDecodeError as e:
             logger.error(red(f"Impossible to read {args.config_file}, please check the file {e}"))
     else:
@@ -222,9 +226,9 @@ def output_results_to_markdown(
         for result in results:
             print(" - [ ] ID-" + f"{counter}")
             counter = counter + 1
-            print(result["markdown"])
-            if result["first_markdown_element"]:
-                print(result["first_markdown_element"])
+            print(result.get("markdown", result["description"]))
+            if first_element := result.get("first_markdown_element"):
+                print(first_element)
                 print("\n")
         if additional:
             print(f"**More results were found, check [{checklistlimit}]({checklistlimit})**")
