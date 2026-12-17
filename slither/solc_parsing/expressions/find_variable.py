@@ -463,6 +463,13 @@ def find_variable(
     if var_name in all_enums:
         return all_enums[var_name], False
 
+    # Prefer the AST referenced declaration id when available, since the name lookup
+    # below can be ambiguous when multiple contracts share the same name (issue #3163)
+    if referenced_declaration is not None and isinstance(caller_context, CallerContextExpression):
+        contract_by_id = caller_context.slither_parser.contracts_by_id.get(referenced_declaration)
+        if contract_by_id is not None and contract_by_id.name == var_name:
+            return contract_by_id, False
+
     contracts = current_scope.contracts
     if var_name in contracts:
         return contracts[var_name], False
