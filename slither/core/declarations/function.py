@@ -1118,7 +1118,9 @@ class Function(SourceMapping, metaclass=ABCMeta):
     ###################################################################################
 
     def _explore_functions(self, f_new_values: Callable[["Function"], list]) -> list[Any]:
-        values = f_new_values(self)
+        # Copy: some getters (nodes, expressions, slithir_operations) return the
+        # cached list itself, which `values +=` below would extend in place.
+        values = list(f_new_values(self))
         explored: set[Function] = {self}
         to_explore_set: set[Function] = set()
 
