@@ -58,6 +58,15 @@ contract AssemblyDelegatecallAccount {
     }
 }
 
+
+contract TimestampAsmAccount {
+    function validateUserOp(bytes calldata, bytes32, uint256) external returns (uint256 validationData) {
+        assembly {
+            validationData := timestamp()
+        }
+    }
+}
+
 contract BalanceAsmAccount {
     function validateUserOp(bytes calldata, bytes32, uint256) external returns (uint256 validationData) {
         address addr;

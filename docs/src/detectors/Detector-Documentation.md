@@ -1062,10 +1062,9 @@ must read a balance.
 
 ### Description
 
-During ERC-4337 validation, bundlers trace `delegatecall` targets. Low-level or
-inline-assembly `delegatecall`, or a `LibraryCall` whose implementation is not resolved
-to a `Function` in this compilation unit, cannot be verified statically for ERC-7562
-compliance.
+During ERC-4337 validation, bundlers trace `delegatecall` targets. Low-level
+`delegatecall` and Yul or raw inline-assembly `delegatecall(...)` cannot be verified
+statically for ERC-7562 compliance.
 
 ### Exploit Scenario
 

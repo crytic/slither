@@ -248,19 +248,19 @@ contract PublicLibraryPaymaster {
 
 address constant UNRESOLVED_LIB_IMPL = address(0xBEEF);
 
-library UnresolvedLinker {
-    function ping() public {
-        (bool ok, ) = UNRESOLVED_LIB_IMPL.delegatecall("");
+library LibraryDelegatecallHelper {
+    function lowLevelDelegate(address target) internal {
+        (bool ok, ) = target.delegatecall("");
         ok;
     }
 }
 
-contract UnresolvedLibraryPaymaster {
+contract LibraryLowLevelDelegatecallPaymaster {
     function validatePaymasterUserOp(PackedUserOperation calldata, bytes32, uint256)
         external
         returns (bytes memory context, uint256 validationData)
     {
-        UnresolvedLinker.ping();
+        LibraryDelegatecallHelper.lowLevelDelegate(UNRESOLVED_LIB_IMPL);
         return ("", 0);
     }
 
@@ -375,3 +375,77 @@ contract SelfBalanceAssemblyAccount is IAccount {
         }
     }
 }
+
+contract WrongArityAccount {
+    function validateUserOp(uint256) external view returns (uint256) {
+        return block.timestamp;
+    }
+}
+
+contract ImmutableDelegatecallAccount is IAccount {
+    address private immutable impl;
+
+    constructor(address _impl) {
+        impl = _impl;
+    }
+
+    function validateUserOp(PackedUserOperation calldata, bytes32, uint256)
+        external
+        returns (uint256 validationData)
+    {
+        (bool ok, ) = impl.delegatecall(bytes(""));
+        ok;
+        return validationData;
+    }
+}
+
+abstract contract SiblingOpcodeBase is IAccount {
+    function validateUserOp(PackedUserOperation calldata, bytes32, uint256)
+        external
+        returns (uint256 validationData)
+    {
+        return _validationHook();
+    }
+
+    function _validationHook() internal virtual returns (uint256);
+}
+
+contract OpcodeChildA is SiblingOpcodeBase {
+    function _validationHook() internal override returns (uint256) {
+        return block.timestamp;
+    }
+}
+
+contract OpcodeChildB is SiblingOpcodeBase {
+    function _validationHook() internal override returns (uint256) {
+        return block.number;
+    }
+}
+
+abstract contract SiblingDelegateBase is IAccount {
+    function validateUserOp(PackedUserOperation calldata, bytes32, uint256)
+        external
+        returns (uint256 validationData)
+    {
+        return _validationHook();
+    }
+
+    function _validationHook() internal virtual returns (uint256);
+}
+
+contract DelegatecallChildA is SiblingDelegateBase {
+    function _validationHook() internal override returns (uint256) {
+        address target = address(0xA11CE);
+        target.delegatecall(bytes(""));
+        return 0;
+    }
+}
+
+contract DelegatecallChildB is SiblingDelegateBase {
+    function _validationHook() internal override returns (uint256) {
+        address target = address(0xB0B);
+        target.delegatecall(bytes(""));
+        return 0;
+    }
+}
+

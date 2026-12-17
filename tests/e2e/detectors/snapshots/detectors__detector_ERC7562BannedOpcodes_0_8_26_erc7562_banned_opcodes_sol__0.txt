@@ -59,6 +59,15 @@ LibraryPaymaster.validatePaymasterUserOp(PackedUserOperation,bytes32,uint256) (t
 SelfBalanceAssemblyAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#369-376) reaches BALANCE (allowed by ERC-7562 OP-080 only if the entity is staked) during validation of SelfBalanceAssemblyAccount:
 	- validationData = selfbalance()() (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#374)
 
+SiblingOpcodeBase.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#403-408) reaches NUMBER (banned by ERC-7562 OP-011) during validation of OpcodeChildB:
+	- block.number (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#421)
+
+SiblingOpcodeBase.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#403-408) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of OpcodeChildA:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#415)
+
+WrongArityAccount.validateUserOp(uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#380-382) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of WrongArityAccount:
+	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#381)
+
 KitchenSinkAccount.validateUserOp(PackedUserOperation,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#131-149) reaches PREVRANDAO (banned by ERC-7562 OP-011) during validation of KitchenSinkAccount:
 	- acc += block.prevrandao (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.8.26/erc7562_banned_opcodes.sol#138)
 

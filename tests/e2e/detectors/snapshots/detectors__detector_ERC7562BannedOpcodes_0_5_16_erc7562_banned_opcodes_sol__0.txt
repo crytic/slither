@@ -1,15 +1,21 @@
+TimestampAsmAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#63-67) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of TimestampAsmAccount:
+	- INLINE ASM (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#64-66)
+
+BalanceAsmAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#71-76) reaches BALANCE (allowed by ERC-7562 OP-080 only if the entity is staked) during validation of BalanceAsmAccount:
+	- INLINE ASM (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#73-75)
+
 ImplicitAbstractPaymaster.validatePaymasterUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#18-22) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of ConcretePaymaster:
 	- now + 86400 (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#29)
 
 LegacyAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#11-14) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of LegacyAccount:
 	- require(bool,string)(now > 0,clock) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#12)
 
-AbstractVirtualLegacy.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#83-85) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of VirtualTimestampChild:
-	- now (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#92)
-
 LegacyAccount.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#11-14) reaches PREVRANDAO (banned by ERC-7562 OP-011) during validation of LegacyAccount:
 	- block.difficulty (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#13)
 
 PublicLibraryPaymaster.validatePaymasterUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#34-38) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of PublicLibraryPaymaster:
 	- block.timestamp (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#5)
+
+AbstractVirtualLegacy.validateUserOp(bytes,bytes32,uint256) (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#92-94) reaches TIMESTAMP (banned by ERC-7562 OP-011) during validation of VirtualTimestampChild:
+	- now (tests/e2e/detectors/test_data/erc7562-banned-opcodes/0.5.16/erc7562_banned_opcodes.sol#101)
 
