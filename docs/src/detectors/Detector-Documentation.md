@@ -1014,6 +1014,76 @@ Attackers can trigger unexpected behaviour by calling `bug(1)`.
 
 Use a recent compiler version. If `solc` <`0.4.5` is required, check the `enum` conversion range.
 
+## ERC-7562 banned opcodes
+
+### Configuration
+
+* Check: `erc7562-banned-opcodes`
+* Severity: `Medium`
+* Confidence: `High`
+
+### Description
+
+ERC-4337 bundlers simulate `validateUserOp` and `validatePaymasterUserOp` and reject
+user operations whose validation reaches ERC-7562 forbidden opcodes (rule OP-011) or
+`BALANCE` / `SELFBALANCE` (rule OP-080, permitted only for staked entities). The
+detector walks internal calls, modifiers, and in-unit library calls from those entry
+points (matched by function name).
+
+### Exploit Scenario
+
+```solidity
+contract Paymaster {
+    function validatePaymasterUserOp(bytes calldata, bytes32, uint256)
+        external
+        returns (bytes memory context, uint256 validationData)
+    {
+        context = abi.encode(block.timestamp);
+        validationData = 0;
+    }
+}
+```
+
+Bundlers reject the operation although on-chain tests may pass.
+
+### Recommendation
+
+Remove banned opcodes from every path reachable from validation. Use `validationData`
+for time bounds and `msg.sender` instead of `tx.origin`. Stake the entity if validation
+must read a balance.
+
+## ERC-7562 unverified delegatecall
+
+### Configuration
+
+* Check: `erc7562-unverified-delegatecall`
+* Severity: `Low`
+* Confidence: `Low`
+
+### Description
+
+During ERC-4337 validation, bundlers trace `delegatecall` targets. Low-level
+`delegatecall` and Yul or raw inline-assembly `delegatecall(...)` cannot be verified
+statically for ERC-7562 compliance.
+
+### Exploit Scenario
+
+```solidity
+contract Account {
+    function validateUserOp(bytes calldata, bytes32, uint256) external returns (uint256) {
+        address(impl).delegatecall(data);
+        return 0;
+    }
+}
+```
+
+Opcode use inside the callee is unknown without cross-contract tracing.
+
+### Recommendation
+
+Avoid delegatecalls from validation or keep implementations in the same compilation
+unit so analysis can reach them.
+
 ## Incorrect erc20 interface
 
 ### Configuration

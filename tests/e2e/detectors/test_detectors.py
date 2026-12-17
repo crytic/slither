@@ -20,6 +20,8 @@ class Test:
         test_file: str,
         solc_ver: str,
         additional_files: list[str] | None = None,
+        *,
+        fixture_dir: str | None = None,
     ):
         """
 
@@ -33,6 +35,7 @@ class Test:
         self.detector = detector
         self.test_file = test_file
         self.solc_ver = solc_ver
+        self.fixture_dir = fixture_dir if fixture_dir is not None else detector.ARGUMENT
         if additional_files is None:
             self.additional_files = []
         else:
@@ -1973,6 +1976,28 @@ ALL_TESTS = [
     #     "C.sol",
     #     "0.8.16",
     # ),
+    Test(
+        all_detectors.ERC7562BannedOpcodes,
+        "erc7562_banned_opcodes.sol",
+        "0.5.16",
+    ),
+    Test(
+        all_detectors.ERC7562BannedOpcodes,
+        "erc7562_banned_opcodes.sol",
+        "0.8.26",
+    ),
+    Test(
+        all_detectors.ERC7562UnverifiedDelegatecall,
+        "erc7562_banned_opcodes.sol",
+        "0.5.16",
+        fixture_dir="erc7562-banned-opcodes",
+    ),
+    Test(
+        all_detectors.ERC7562UnverifiedDelegatecall,
+        "erc7562_banned_opcodes.sol",
+        "0.8.26",
+        fixture_dir="erc7562-banned-opcodes",
+    ),
 ]
 
 GENERIC_PATH = "/GENERIC_PATH"
@@ -1984,7 +2009,7 @@ TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
 def test_detector(test_item: Test, snapshot):
     test_dir_path = Path(
         TEST_DATA_DIR,
-        test_item.detector.ARGUMENT,
+        test_item.fixture_dir,
         test_item.solc_ver,
     ).as_posix()
     test_file_path = Path(test_dir_path, test_item.test_file).as_posix()
@@ -2007,7 +2032,7 @@ def test_detector(test_item: Test, snapshot):
 def _generate_compile(test_item: Test, skip_existing=False):
     test_dir_path = Path(
         TEST_DATA_DIR,
-        test_item.detector.ARGUMENT,
+        test_item.fixture_dir,
         test_item.solc_ver,
     ).as_posix()
     test_file_path = Path(test_dir_path, test_item.test_file).as_posix()
