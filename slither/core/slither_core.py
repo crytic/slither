@@ -185,13 +185,17 @@ class SlitherCore(Context):
         :param path:
         :return:
         """
+        already_added = path in self.source_code
         if self.crytic_compile and path in self.crytic_compile.src_content:
             self.source_code[path] = self.crytic_compile.src_content[path]
         else:
             with open(path, encoding="utf8", newline="") as f:
                 self.source_code[path] = f.read()
 
-        self.parse_ignore_comments(path)
+        # A file can be added more than once (by the parser and again per compilation unit).
+        # Parsing its comments again would record every directive twice.
+        if not already_added:
+            self.parse_ignore_comments(path)
 
     @property
     def markdown_root(self) -> str:
