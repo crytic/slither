@@ -637,8 +637,13 @@ class ContractSolc(CallerContextExpression):
 
     def analyze_using_for(self) -> None:
         try:
+            # Merge the directives of every base contract. `dict.update` would keep, for a type that
+            # several bases attach libraries to, only the list of the last base, and share that list
+            # object with it.
             for father in self._contract.inheritance:
-                self._contract.using_for.update(father.using_for)
+                for type_name, attached in father.using_for.items():
+                    merged = self._contract.using_for.setdefault(type_name, [])
+                    merged.extend(item for item in attached if item not in merged)
             if self.is_compact_ast:
                 for using_for in self._usingForNotParsed:
                     if using_for.get("typeName"):
