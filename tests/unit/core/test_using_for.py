@@ -144,12 +144,15 @@ def test_using_for_inherited_same_type(solc_binary_path) -> None:
         solc=solc_path,
         disallow_partial=True,
     )
-    contract_c = slither.get_contract_from_name("C")[0]
-    for function_name, library, library_function in (
-        ("callA(bytes32)", "LibA", "a"),
-        ("callB(bytes32)", "LibB", "b"),
+    # E's bases attach different functions of the same library, which must not be merged as duplicates.
+    for contract_name, function_name, library, library_function in (
+        ("C", "callA(bytes32)", "LibA", "a"),
+        ("C", "callB(bytes32)", "LibB", "b"),
+        ("E", "callD1(bytes32)", "LibD", "d1"),
+        ("E", "callD2(bytes32)", "LibD", "d2"),
     ):
-        function = contract_c.get_function_from_full_name(function_name)
+        contract = slither.get_contract_from_name(contract_name)[0]
+        function = contract.get_function_from_full_name(function_name)
         assert any(
             isinstance(ir, LibraryCall)
             and ir.destination == library
