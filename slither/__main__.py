@@ -14,7 +14,13 @@ from importlib import metadata
 from typing import Any
 from collections.abc import Sequence
 
-from crytic_compile import cryticparser, CryticCompile, compile_all, is_supported
+from crytic_compile import (
+    cryticparser,
+    CryticCompile,
+    InvalidCompilation,
+    compile_all,
+    is_supported,
+)
 from crytic_compile.platform.etherscan import SUPPORTED_NETWORK
 from crytic_compile.platform.standard import generate_standard_export
 
@@ -23,7 +29,7 @@ from slither.detectors.abstract_detector import AbstractDetector, DetectorClassi
 from slither.exceptions import SlitherException
 from slither.printers import all_printers
 from slither.printers.abstract_printer import AbstractPrinter
-from slither.slither import Slither
+from slither.slither import Slither, redact_api_keys
 from slither.utils.colors import red, set_colorization_enabled
 from slither.utils.command_line import (
     DEFAULT_JSON_OUTPUT_TYPES,
@@ -97,7 +103,11 @@ def process_all(
     detector_classes: list[type[AbstractDetector]],
     printer_classes: list[type[AbstractPrinter]],
 ) -> tuple[list[Slither], list[dict], list[Output], int]:
-    compilations = compile_all(target, **vars(args))
+    try:
+        compilations = compile_all(target, **vars(args))
+    except InvalidCompilation as e:
+        # "from None": the chained original exception would print the key in tracebacks
+        raise InvalidCompilation(redact_api_keys(str(e))) from None
     slither_instances = []
     results_detectors = []
     results_printers = []
