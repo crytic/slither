@@ -27,6 +27,20 @@ class LibraryCall(HighLevelCall):
         callstack_local = callstack_local + [self.function]
         return self.function.can_reenter(callstack_local)
 
+    def can_send_eth(self) -> bool:
+        """
+        Must be called after slithIR analysis pass
+        A library call sends eth when the library function it targets sends eth
+        (for example OpenZeppelin's Address.sendValue), even though no value is
+        attached at the call site.
+        :return: bool
+        """
+        if super().can_send_eth():
+            return True
+        if isinstance(self.function, Function):
+            return self.function.can_send_eth()
+        return False
+
     def __str__(self):
         gas = ""
         if self.call_gas:
