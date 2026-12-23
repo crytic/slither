@@ -61,3 +61,18 @@ def test_top_level_custom_error_with_contract_parameter(solc_binary_path) -> Non
             if isinstance(ir, SolidityCall) and isinstance(ir.function, SolidityCustomRevert)
         ]
         assert errors == ["NotWhitelisted"], name
+
+
+def test_top_level_custom_errors_with_same_solidity_signature(solc_binary_path) -> None:
+    solc_path = solc_binary_path("0.8.27")
+    slither = Slither(
+        Path(NAME_RESOLUTION_TEST_ROOT, "custom_error_same_signature.sol").as_posix(),
+        solc=solc_path,
+    )
+    function = slither.get_contract_from_name("C")[0].get_function_from_signature("f(address)")
+    errors = [
+        ir.function.custom_error.full_name
+        for ir in function.slithir_operations
+        if isinstance(ir, SolidityCall) and isinstance(ir.function, SolidityCustomRevert)
+    ]
+    assert errors == ["Bad(address)"]
