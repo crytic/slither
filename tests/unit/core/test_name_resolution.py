@@ -1,6 +1,8 @@
 from pathlib import Path
 
 from slither import Slither
+from slither.core.declarations.solidity_variables import SolidityCustomRevert
+from slither.slithir.operations import SolidityCall
 
 
 TEST_DATA_DIR = Path(__file__).resolve().parent / "test_data"
@@ -43,3 +45,19 @@ def test_name_resolution_legacy_pre_0_5_0(solc_binary_path) -> None:
     function = contract.get_function_from_signature("a()")
     x = function.get_local_variable_from_name("x")
     assert _sort_references_lines(x.references) == [5]
+
+
+def test_top_level_custom_error_with_contract_parameter(solc_binary_path) -> None:
+    solc_path = solc_binary_path("0.8.27")
+    slither = Slither(
+        Path(NAME_RESOLUTION_TEST_ROOT, "top_level_custom_error.sol").as_posix(), solc=solc_path
+    )
+    contract = slither.get_contract_from_name("C")[0]
+    for name in ("revertWithError", "requireWithError"):
+        function = contract.get_function_from_signature(f"{name}(address)")
+        errors = [
+            ir.function.custom_error.name
+            for ir in function.slithir_operations
+            if isinstance(ir, SolidityCall) and isinstance(ir.function, SolidityCustomRevert)
+        ]
+        assert errors == ["NotWhitelisted"], name

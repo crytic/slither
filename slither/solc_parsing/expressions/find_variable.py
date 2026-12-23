@@ -153,7 +153,7 @@ def find_top_level(
     # in this function
     try:
         for custom_error in scope.custom_errors:
-            if custom_error.solidity_signature == var_name:
+            if var_name in [custom_error.solidity_signature, custom_error.full_name]:
                 return custom_error, False
     except ValueError:
         # This can happen as custom error sol signature might not have been built
