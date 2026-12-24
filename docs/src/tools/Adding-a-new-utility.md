@@ -20,4 +20,4 @@ Installing Slither will then install the util.
 
 ## Getting Help
 
-Join our [slack channel](https://empireslacking.herokuapp.com/) to get any help (#ethereum).
+Join our [slack channel](https://slack.empirehacking.nyc/) to get any help (#ethereum).

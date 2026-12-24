@@ -517,7 +517,7 @@ Detect if a contract `Initializable` is present.
 ### Recommendation
 
 Review manually the contract's initialization..
-Consider using a `Initializable` contract to follow [standard practice](https://docs.openzeppelin.com/upgrades/2.7/writing-upgradeable).
+Consider using a `Initializable` contract to follow [standard practice](https://docs.openzeppelin.com/upgrades-plugins/writing-upgradeable).
 
 ## Initialize function
 
