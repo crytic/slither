@@ -1,7 +1,7 @@
 from importlib import metadata
 import json
 from typing import Any
-import urllib
+from urllib.request import urlopen
 
 from packaging.version import parse, Version
 
@@ -17,9 +17,8 @@ def get_installed_version(name: str) -> Version | None:
 
 def get_github_version(name: str) -> Version | None:
     try:
-        # type: ignore
-        with urllib.request.urlopen(
-            f"https://api.github.com/repos/crytic/{name}/releases/latest"
+        with urlopen(
+            f"https://api.github.com/repos/crytic/{name}/releases/latest", timeout=10
         ) as response:
             text = response.read()
             data = json.loads(text)
@@ -38,25 +37,28 @@ def show_versions(**_kwargs: Any) -> None:
         "solc-select": (get_installed_version("solc-select"), get_github_version("solc-select")),
     }
 
-    outdated = {
-        name
-        for name, (installed, latest) in versions.items()
-        if not installed or not latest or latest > installed
-    }
-
+    outdated = []
+    all_known = True
     for name, (installed, latest) in versions.items():
-        color = yellow if name in outdated else green
-        print(
-            f"{name + ':':<16}{color(str(installed) or 'N/A'):<16} (latest is {str(latest) or 'Unknown'})"
-        )
+        if installed is None or latest is None:
+            all_known = False
+            color = yellow
+        elif installed < latest:
+            outdated.append(name)
+            color = yellow
+        else:
+            color = green
+        installed_text = str(installed) if installed is not None else "not installed"
+        latest_text = str(latest) if latest is not None else "unknown"
+        print(f"{name + ':':<16}{color(installed_text):<16} (latest is {latest_text})")
 
-    if len(outdated) > 0:
+    if outdated:
         print()
         print(
             yellow(
                 f"Please update {', '.join(outdated)} to the latest release before creating a bug report."
             )
         )
-    else:
+    elif all_known:
         print()
         print(green("Your tools are up to date."))

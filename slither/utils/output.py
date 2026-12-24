@@ -86,8 +86,14 @@ def output_to_json(filename: str | None, error, results: dict) -> None:
 
 
 def _output_result_to_sarif(
-    detector: dict, detectors_classes: list["AbstractDetector"], sarif: dict
+    detector: dict, detectors_classes: list[type["AbstractDetector"]], sarif: dict
 ) -> None:
+    if not detector["elements"]:
+        logger.info(yellow("Cannot generate Github security alert for finding without location"))
+        logger.info(yellow(detector["description"]))
+        logger.info(yellow("This will be supported in a future Slither release"))
+        return
+
     confidence = "very-high"
     if detector["confidence"] == "Medium":
         confidence = "high"
@@ -123,12 +129,6 @@ def _output_result_to_sarif(
     # Add the rule if does not exist yet
     if len([x for x in sarif["runs"][0]["tool"]["driver"]["rules"] if x["id"] == check_id]) == 0:
         sarif["runs"][0]["tool"]["driver"]["rules"].append(rule)
-
-    if not detector["elements"]:
-        logger.info(yellow("Cannot generate Github security alert for finding without location"))
-        logger.info(yellow(detector["description"]))
-        logger.info(yellow("This will be supported in a future Slither release"))
-        return
 
     # From 3.19.10 (http://docs.oasis-open.org/sarif/sarif/v2.0/csprd01/sarif-v2.0-csprd01.html)
     # The locations array SHALL NOT contain more than one element unless the condition indicated by the result,

@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 
 import pytest
 
@@ -52,3 +51,28 @@ def test_read_config_file_no_default_present(in_tmp_cwd):
 
 def test_default_filenames_constant():
     assert DEFAULT_CONFIG_FILENAMES == ("slither.config.json", "slither.conf.json")
+
+
+@pytest.mark.parametrize("value", [[], None, 1, "invalid"])
+def test_config_requires_object(in_tmp_cwd, caplog, value):
+    _write_json(in_tmp_cwd / "slither.config.json", value)
+    args = argparse.Namespace(config_file=None, exclude_low=False)
+    read_config_file(args)
+    assert args.exclude_low is False
+    assert "slither.config.json" in caplog.text and "JSON object" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "expected"),
+    [
+        ([], {"console"}),
+        (["--json-types", "timing"], {"timing"}),
+        (["--json-types", "detectors,printers"], {"detectors", "printers"}),
+    ],
+)
+def test_config_json_types(in_tmp_cwd, monkeypatch, cli_args, expected):
+    from slither.__main__ import parse_args
+
+    _write_json(in_tmp_cwd / "slither.config.json", {"json-types": "console"})
+    monkeypatch.setattr("sys.argv", ["slither", "test.sol", *cli_args])
+    assert parse_args([], []).json_types == expected
