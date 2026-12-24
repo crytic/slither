@@ -364,6 +364,8 @@ ALL_TESTS = [
     ),
     # Test the nonReentrant filtering
     Test(all_detectors.ReentrancyEth, "reentrancy_with_non_reentrant.sol", "0.8.10"),
+    # Ether sent through a library call (e.g. Address.sendValue)
+    Test(all_detectors.ReentrancyEth, "reentrancy_library.sol", "0.8.10"),
     # Test parse_ignore_comments
     Test(all_detectors.ReentrancyEth, "reentrancy_filtered_comments.sol", "0.8.10"),
     Test(

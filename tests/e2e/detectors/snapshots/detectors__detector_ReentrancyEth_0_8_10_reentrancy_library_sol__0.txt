@@ -1,0 +1,10 @@
+Reentrancy in Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#20-24):
+	External calls:
+	- Address.sendValue(address(msg.sender),amount) (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#22)
+	State variables written after the call(s):
+	- balances[msg.sender] = 0 (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#23)
+	Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#12) can be used in cross function reentrancies:
+	- Vault.balances (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#12)
+	- Vault.deposit() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#14-16)
+	- Vault.withdraw() (tests/e2e/detectors/test_data/reentrancy-eth/0.8.10/reentrancy_library.sol#20-24)
+
