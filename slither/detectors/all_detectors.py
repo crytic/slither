@@ -8,6 +8,7 @@ from .attributes.incorrect_solc import IncorrectSolc
 from .attributes.locked_ether import LockedEther
 from .functions.arbitrary_send_eth import ArbitrarySendEth
 from .erc.erc20.arbitrary_send_erc20_no_permit import ArbitrarySendErc20NoPermit
+from .erc.erc7562_banned_opcodes import ERC7562BannedOpcodes, ERC7562UnverifiedDelegatecall
 from .erc.erc20.arbitrary_send_erc20_permit import ArbitrarySendErc20Permit
 from .functions.suicidal import Suicidal
 
