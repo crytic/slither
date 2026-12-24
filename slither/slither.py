@@ -1,4 +1,5 @@
 import logging
+import re
 
 from crytic_compile import CryticCompile, InvalidCompilation
 
@@ -19,6 +20,13 @@ logging.basicConfig()
 
 logger_detector = logging.getLogger("Detectors")
 logger_printer = logging.getLogger("Printers")
+
+_API_KEY_IN_URL = re.compile(r"(apikey=)[^&\s]+", re.IGNORECASE)
+
+
+def redact_api_keys(message: str) -> str:
+    """Hide API keys in URLs, as crytic-compile puts the explorer request URL in some errors."""
+    return _API_KEY_IN_URL.sub(r"\1<redacted>", message)
 
 
 def _check_common_things(
@@ -132,7 +140,8 @@ class Slither(SlitherCore):
                 crytic_compile = CryticCompile(target, **kwargs)
             self._crytic_compile = crytic_compile
         except InvalidCompilation as e:
-            raise SlitherError(f"Invalid compilation: \n{e!s}")
+            # "from None": the chained original exception would print the key in tracebacks
+            raise SlitherError(f"Invalid compilation: \n{redact_api_keys(str(e))}") from None
         for compilation_unit in crytic_compile.compilation_units.values():
             compilation_unit_slither = SlitherCompilationUnit(self, compilation_unit)
             self._compilation_units.append(compilation_unit_slither)
