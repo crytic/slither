@@ -303,7 +303,7 @@ Documentation on Slither's internals is available [here](https://crytic.github.i
 
 ## Getting Help
 
-Feel free to stop by our [Slack channel](https://empireslacking.herokuapp.com) (#ethereum) for help using or extending Slither.
+Feel free to stop by our [Slack channel](https://slack.empirehacking.nyc/) (#ethereum) for help using or extending Slither.
 
 * The [Printer documentation](https://github.com/crytic/slither/wiki/Printer-documentation) describes the information Slither is capable of visualizing for each contract.
 

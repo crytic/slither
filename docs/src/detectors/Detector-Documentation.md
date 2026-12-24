@@ -265,7 +265,7 @@ Add access controls to the vulnerable function
 
 ### Description
 
-Prior to Solidity 0.5, a public mapping with nested structures returned [incorrect values](https://github.com/ethereum/solidity/issues/5520).
+Prior to Solidity 0.5, a public mapping with nested structures returned [incorrect values](https://github.com/argotorg/solidity/issues/5520).
 
 ### Exploit Scenario
 
@@ -2212,7 +2212,7 @@ If one of the destinations has a fallback function that reverts, `bad` will alwa
 
 ### Recommendation
 
-Favor [pull over push](https://github.com/ethereum/wiki/wiki/Safety#favor-pull-over-push-for-external-calls) strategy for external calls.
+Favor [pull over push](https://consensysdiligence.github.io/smart-contract-best-practices/development-recommendations/general/external-calls/#favor-pull-over-push-for-external-calls) strategy for external calls.
 
 ## Missing events access control
 

@@ -67,7 +67,7 @@ Detect if a contract `Initializable` is present.
     # region wiki_recommendation
     WIKI_RECOMMENDATION = """
 Review manually the contract's initialization..
-Consider using a `Initializable` contract to follow [standard practice](https://docs.openzeppelin.com/upgrades/2.7/writing-upgradeable).
+Consider using a `Initializable` contract to follow [standard practice](https://docs.openzeppelin.com/upgrades-plugins/writing-upgradeable).
 """
     # endregion wiki_recommendation
 
