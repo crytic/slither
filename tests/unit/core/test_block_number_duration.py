@@ -30,6 +30,7 @@ def test_block_number_duration_detection():
     contract TestContract {
         uint256 public constant CLIFF = 7 days;
         uint256 public constant LARGE_BLOCKS = 2628000;
+        uint256 public constant ACTIVATION_BLOCK = 20_000_000;
         uint256 public immutable IMMUTABLE_DURATION;
 
         constructor() {
@@ -77,6 +78,23 @@ def test_block_number_duration_detection():
             return block.number > IMMUTABLE_DURATION;
         }
 
+        function badElapsed(uint256 start) external view returns (bool) {
+            return block.number - start >= 2_628_000;
+        }
+
+        function badElapsedLocal(uint256 start) external view returns (bool) {
+            uint256 elapsed = block.number - start;
+            return elapsed >= LARGE_BLOCKS;
+        }
+
+        function goodActivationHeight() external view returns (bool) {
+            return block.number >= 20_000_000;
+        }
+
+        function goodActivationConstant() external view returns (bool) {
+            return block.number >= ACTIVATION_BLOCK;
+        }
+
         function goodTimestamp(uint256 start) external view returns (bool) {
             return block.timestamp > start + 1 days;
         }
@@ -113,7 +131,12 @@ def test_block_number_duration_detection():
         assert "badDiffCheck" in detected_funcs
         assert "badImmutable" in detected_funcs
 
+        assert "badElapsed" in detected_funcs
+        assert "badElapsedLocal" in detected_funcs
+
         # Verify benign functions are NOT detected (0 false positives)
+        assert "goodActivationHeight" not in detected_funcs
+        assert "goodActivationConstant" not in detected_funcs
         assert "goodTimestamp" not in detected_funcs
         assert "goodSmallBlocks" not in detected_funcs
         assert "goodCompoundUnrelated" not in detected_funcs
@@ -121,6 +144,6 @@ def test_block_number_duration_detection():
         # Verify detector Output generation
         detector = BlockNumberDuration(sl.compilation_units[0], sl, logging.getLogger("test"))
         outputs = detector._detect()
-        assert len(outputs) == 9
+        assert len(outputs) == 11
     finally:
         Path(sol_path).unlink(missing_ok=True)

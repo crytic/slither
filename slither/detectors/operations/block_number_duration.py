@@ -27,6 +27,15 @@ ARITHMETIC_TYPES = {
     BinaryType.DIVISION,
 }
 
+OFFSET_TYPES = {BinaryType.ADDITION, BinaryType.SUBTRACTION}
+
+COMPARISON_TYPES = {
+    BinaryType.LESS,
+    BinaryType.GREATER,
+    BinaryType.LESS_EQUAL,
+    BinaryType.GREATER_EQUAL,
+}
+
 MIXING_TYPES = {
     BinaryType.ADDITION,
     BinaryType.SUBTRACTION,
@@ -113,6 +122,25 @@ def _get_duration_reason(var: object) -> str | None:
     return None
 
 
+def _offset_results(func: FunctionContract) -> set[object]:
+    """Variables holding the result of an addition or subtraction, including copies."""
+    results: set[object] = set()
+    for node in func.nodes:
+        for ir in node.irs:
+            if isinstance(ir, Binary) and ir.type in OFFSET_TYPES:
+                results.add(ir.lvalue)
+            elif isinstance(ir, Assignment) and ir.rvalue in results:
+                results.add(ir.lvalue)
+    return results
+
+
+def _is_block_count_interval(ir: Binary, count: object, other: object, offsets: set) -> bool:
+    """A large literal is an interval only in offset form, not as an absolute block height."""
+    if ir.type in OFFSET_TYPES:
+        return True
+    return ir.type in COMPARISON_TYPES and (count in offsets or other in offsets)
+
+
 def _detect_block_number_duration(
     contract: Contract,
 ) -> list[tuple[FunctionContract, list[tuple[Node, str]]]]:
@@ -180,6 +208,7 @@ def _detect_block_number_duration(
                         duration_vars[var] = duration_vars[s]
                         break
 
+        offsets = _offset_results(func)
         flagged_nodes: dict[int, tuple[Node, str]] = {}
 
         for node in func.nodes:
@@ -195,11 +224,17 @@ def _detect_block_number_duration(
                     r_right = duration_vars.get(right) or _get_duration_reason(right)
 
                     if left_dep and r_right and not right_dep:
-                        if node.node_id not in flagged_nodes:
-                            flagged_nodes[node.node_id] = (node, r_right)
+                        reason, count, other = r_right, right, left
                     elif right_dep and r_left and not left_dep:
-                        if node.node_id not in flagged_nodes:
-                            flagged_nodes[node.node_id] = (node, r_left)
+                        reason, count, other = r_left, left, right
+                    else:
+                        continue
+
+                    if reason.startswith("large block count") and not _is_block_count_interval(
+                        ir, count, other, offsets
+                    ):
+                        continue
+                    flagged_nodes.setdefault(node.node_id, (node, reason))
 
         if flagged_nodes:
             sorted_nodes = [flagged_nodes[k] for k in sorted(flagged_nodes.keys())]
