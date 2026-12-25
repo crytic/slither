@@ -135,3 +135,27 @@ def test_standalone_no_calls(solc_binary_path):
     assert "stateA" not in written_names
     assert "stateB" not in written_names
     assert "stateTop" not in written_names
+
+
+def test_explore_does_not_mutate_own_lists(solc_binary_path):
+    """all_* must not extend the function's own nodes/expressions/IR lists,
+    which their getters return without copying."""
+    solc_path = solc_binary_path("0.8.19")
+    file = Path(EXPLORE_FUNCS_TEST_ROOT, "test_call_graph.sol").as_posix()
+    slither = Slither(file, solc=solc_path)
+    contract = slither.get_contract_from_name("TestCallGraph")[0]
+
+    chain_a = contract.get_function_from_signature("chainA()")
+    assert chain_a is not None
+    nodes = list(chain_a.nodes)
+    expressions = list(chain_a.expressions)
+    operations = list(chain_a.slithir_operations)
+
+    # chainA -> chainB -> chainC: the recursive versions include the callees
+    assert len(chain_a.all_nodes()) > len(nodes)
+    assert len(chain_a.all_expressions()) > len(expressions)
+    assert len(chain_a.all_slithir_operations()) > len(operations)
+
+    assert chain_a.nodes == nodes
+    assert chain_a.expressions == expressions
+    assert chain_a.slithir_operations == operations
