@@ -152,6 +152,10 @@ def find_top_level(
     # IF more top level objects are added to Solidity, we have to be careful with the order of the lookup
     # in this function
     try:
+        # An exact match goes first: E(IToken) has the solidity signature of E(address)
+        for custom_error in scope.custom_errors:
+            if custom_error.full_name == var_name:
+                return custom_error, False
         for custom_error in scope.custom_errors:
             if custom_error.solidity_signature == var_name:
                 return custom_error, False
