@@ -1,0 +1,25 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: NEW VARIABLE 1
+
+EXPRESSION:
+local = (1,2)
+
+IRs:
+local(uint256[2]) = ['1(uint256)', '2(uint256)']"];
+1->2;
+2[label="Node Type: RETURN 2
+
+EXPRESSION:
+x != local[1] && x != local[0]
+
+IRs:
+REF_2(uint256) -> local[1]
+TMP_3(bool) = x != REF_2
+REF_3(uint256) -> local[0]
+TMP_4(bool) = x != REF_3
+TMP_5(bool) = TMP_3 && TMP_4
+RETURN TMP_5"];
+}

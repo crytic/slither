@@ -1,0 +1,17 @@
+digraph{
+0[label="Node Type: ENTRY_POINT 0
+"];
+0->1;
+1[label="Node Type: RETURN 1
+
+EXPRESSION:
+x == ALLOWED[1] || x == ALLOWED[0]
+
+IRs:
+REF_4(uint256) -> ALLOWED[1]
+TMP_6(bool) = x == REF_4
+REF_5(uint256) -> ALLOWED[0]
+TMP_7(bool) = x == REF_5
+TMP_8(bool) = TMP_6 || TMP_7
+RETURN TMP_8"];
+}
