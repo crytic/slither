@@ -58,6 +58,7 @@ from slither.slithir.operations import (
     Index,
     InitArray,
     InternalCall,
+    LowLevelCall,
     Member,
     TypeConversion,
     Unary,
@@ -128,6 +129,39 @@ _unary_to_unary = {
 }
 
 
+# Yul call builtins: name -> (opcode, position of the value argument, if any)
+_YUL_CALLS = {
+    "call(uint256,uint256,uint256,uint256,uint256,uint256,uint256)": ("call", 2),
+    "callcode(uint256,uint256,uint256,uint256,uint256,uint256,uint256)": ("callcode", 2),
+    "delegatecall(uint256,uint256,uint256,uint256,uint256,uint256)": ("delegatecall", None),
+    "staticcall(uint256,uint256,uint256,uint256,uint256,uint256)": ("staticcall", None),
+}
+
+# Highest precompile address: 0x01-0x11 (ecrecover, sha256, ..., BLS12-381) and
+# 0x100 (P256VERIFY, RIP-7212 / EIP-7951)
+_LAST_PRECOMPILE_ADDRESS = 0x100
+
+
+def _is_precompile(destination: Any) -> bool:
+    return (
+        isinstance(destination, Constant)
+        and isinstance(destination.value, int)
+        and destination.value <= _LAST_PRECOMPILE_ADDRESS
+    )
+
+
+def _is_zero(value: Any) -> bool:
+    return isinstance(value, Constant) and value.value == 0
+
+
+def _is_gas_builtin(expression: Expression) -> bool:
+    return (
+        isinstance(expression, CallExpression)
+        and isinstance(expression.called, Identifier)
+        and expression.called.value == SolidityFunction("gas()")
+    )
+
+
 _signed_to_unsigned = {
     BinaryOperationType.DIVISION_SIGNED: BinaryType.DIVISION,
     BinaryOperationType.MODULO_SIGNED: BinaryType.MODULO,
@@ -176,6 +210,7 @@ class ExpressionToSlithIR(ExpressionVisitor):
         self._expression = expression
         self._node = node
         self._result: list[Operation] = []
+        self._yul_call_results: set[TemporaryVariable] = set()
         self._visit_expression(self.expression)
         if node.type == NodeType.RETURN:
             r = Return(get(self.expression))
@@ -370,6 +405,12 @@ class ExpressionToSlithIR(ExpressionVisitor):
             set_val(expression, val)
 
         # yul things
+        elif called.name in _YUL_CALLS and not _is_precompile(args[1]):
+            self._post_yul_call(expression, called.name, args)
+        elif called.name == "pop(uint256)" and args[0] in self._yul_call_results:
+            # Dropping pop() keeps an ignored success flag unused, as with `addr.call(data);`
+            del self._result[-len(args) :]
+            set_val(expression, args[0])
         elif called.name == "caller()":
             val = TemporaryVariable(self._node)
             var = Assignment(val, SolidityVariableComposed("msg.sender"), ElementaryType("uint256"))
@@ -454,6 +495,28 @@ class ExpressionToSlithIR(ExpressionVisitor):
                 message_call.call_salt = call_salt
             self._result.append(message_call)
             set_val(expression, val)
+
+    def _post_yul_call(self, expression: CallExpression, name: str, args: list[Any]) -> None:
+        """
+        Lower call/callcode/delegatecall/staticcall to a LowLevelCall, as for `addr.call(data)`,
+        so that detectors and analyses relying on low-level calls see inline assembly calls.
+        The memory offsets of the input and output data are not kept.
+        """
+        opcode, value_position = _YUL_CALLS[name]
+        # The Argument operations of the builtin would otherwise be attached to the next call
+        del self._result[-len(args) :]
+        val = TemporaryVariable(self._node)
+        val.set_type(ElementaryType("bool"))
+        call = LowLevelCall(args[1], Constant(opcode), 0, val, "bool")
+        call.set_expression(expression)
+        if value_position is not None and not _is_zero(args[value_position]):
+            call.call_value = args[value_position]
+        # gas() forwards all the remaining gas, like a Solidity call without {gas: ...}
+        if not _is_gas_builtin(expression.arguments[0]):
+            call.call_gas = args[0]
+        self._result.append(call)
+        self._yul_call_results.add(val)
+        set_val(expression, val)
 
     def _post_conditional_expression(self, expression: ConditionalExpression) -> None:
         raise SlithIRError(f"Ternary operator are not convertible to SlithIR {expression}")
