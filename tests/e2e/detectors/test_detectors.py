@@ -321,6 +321,7 @@ ALL_TESTS = [
     Test(all_detectors.IncorrectSolc, "static.sol", "0.7.6"),
     Test(all_detectors.IncorrectSolc, "dynamic_1.sol", "0.7.6"),
     Test(all_detectors.IncorrectSolc, "dynamic_2.sol", "0.7.6"),
+    Test(all_detectors.IncorrectSolc, "static.sol", "0.8.33"),
     Test(
         all_detectors.ReentrancyEth,
         "reentrancy.sol",
