@@ -59,8 +59,9 @@ def test_delegatecall_and_staticcall(contract) -> None:
     assert not static.can_reenter()
 
 
-def test_precompile_call_is_not_lifted(contract) -> None:
-    function = _function(contract, "precompile")
+@pytest.mark.parametrize("name", ["precompile", "p256Verify"])
+def test_precompile_call_is_not_lifted(contract, name: str) -> None:
+    function = _function(contract, name)
     assert not function.low_level_calls
     names = [ir.function.name for ir in function.solidity_calls]
     assert "staticcall(uint256,uint256,uint256,uint256,uint256,uint256)" in names

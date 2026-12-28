@@ -42,4 +42,12 @@ contract AssemblyCalls {
             signer := mload(0)
         }
     }
+
+    function p256Verify(bytes32 h) external view returns (bool valid) {
+        assembly {
+            mstore(0, h)
+            pop(staticcall(gas(), 0x100, 0, 160, 0, 32))
+            valid := mload(0)
+        }
+    }
 }

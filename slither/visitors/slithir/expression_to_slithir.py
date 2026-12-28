@@ -137,15 +137,16 @@ _YUL_CALLS = {
     "staticcall(uint256,uint256,uint256,uint256,uint256,uint256)": ("staticcall", None),
 }
 
-# Addresses below this bound are reserved for precompiles (ecrecover, sha256, modexp, ...)
-_PRECOMPILE_ADDRESS_BOUND = 0x100
+# Highest precompile address: 0x01-0x11 (ecrecover, sha256, ..., BLS12-381) and
+# 0x100 (P256VERIFY, RIP-7212 / EIP-7951)
+_LAST_PRECOMPILE_ADDRESS = 0x100
 
 
 def _is_precompile(destination: Any) -> bool:
     return (
         isinstance(destination, Constant)
         and isinstance(destination.value, int)
-        and destination.value < _PRECOMPILE_ADDRESS_BOUND
+        and destination.value <= _LAST_PRECOMPILE_ADDRESS
     )
 
 
