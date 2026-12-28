@@ -1,4 +1,8 @@
 Version constraint 0.6.11 contains known severe issues (https://solidity.readthedocs.io/en/latest/bugs.html)
+	- ABIDecodeStaticArrayMemoryAliasing
+	- OverlappingRecursiveStorageStructCopyCorruption
+	- MemoryByteArrayElementDeleteClearsWholeWord
+	- LostStorageArrayWriteOnSlotOverflow
 	- FullInlinerNonExpressionSplitArgumentEvaluationOrder
 	- MissingSideEffectsOnSelectorAccess
 	- AbiReencodingHeadOverflowWithStaticArrayCleanup

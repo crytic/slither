@@ -1,4 +1,8 @@
 Version constraint 0.5.16 contains known severe issues (https://solidity.readthedocs.io/en/latest/bugs.html)
+	- ABIDecodeStaticArrayMemoryAliasing
+	- OverlappingRecursiveStorageStructCopyCorruption
+	- MemoryByteArrayElementDeleteClearsWholeWord
+	- LostStorageArrayWriteOnSlotOverflow
 	- AbiReencodingHeadOverflowWithStaticArrayCleanup
 	- DirtyBytesArrayToStorage
 	- NestedCalldataArrayAbiReencodingSizeValidation

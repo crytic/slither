@@ -18,7 +18,7 @@ def organize_data(json_data):
 
 if __name__ == "__main__":
     bug_list_url = (
-        "https://raw.githubusercontent.com/ethereum/solidity/develop/docs/bugs_by_version.json"
+        "https://raw.githubusercontent.com/argotorg/solidity/develop/docs/bugs_by_version.json"
     )
     bug_data = retrieve_json(bug_list_url)
     bugs_by_version = organize_data(bug_data)

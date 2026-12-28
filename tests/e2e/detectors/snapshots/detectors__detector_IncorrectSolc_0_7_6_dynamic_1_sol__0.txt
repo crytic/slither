@@ -1,4 +1,11 @@
 Version constraint ^0.7.4 contains known severe issues (https://solidity.readthedocs.io/en/latest/bugs.html)
+	- NestedSubassemblyOffsetTruncation
+	- ABIDecodeStaticArrayMemoryAliasing
+	- OverlappingRecursiveStorageStructCopyCorruption
+	- MemoryByteArrayElementDeleteClearsWholeWord
+	- SpillSlotCollisionAcrossMutualRecursion
+	- UnsoundSpillInMutualRecursion
+	- LostStorageArrayWriteOnSlotOverflow
 	- FullInlinerNonExpressionSplitArgumentEvaluationOrder
 	- MissingSideEffectsOnSelectorAccess
 	- AbiReencodingHeadOverflowWithStaticArrayCleanup

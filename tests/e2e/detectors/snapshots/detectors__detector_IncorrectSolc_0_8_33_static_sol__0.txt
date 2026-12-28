@@ -1,0 +1,16 @@
+Version constraint 0.8.33 contains known severe issues (https://solidity.readthedocs.io/en/latest/bugs.html)
+	- NestedSubassemblyOffsetTruncation
+	- UnusedStoreEliminatorStaleOverlap
+	- ABIDecodeStaticArrayMemoryAliasing
+	- OverlappingRecursiveStorageStructCopyCorruption
+	- OverlappingRecursiveStorageStructCopyCorruptionViaIR
+	- YulOptimizerKnowledgeBaseStaleBookkeeping
+	- MisorderedNamedParametersInRequireWithCustomErrors
+	- MemoryByteArrayElementDeleteClearsWholeWord
+	- SpillSlotCollisionAcrossMutualRecursion
+	- InheritanceOrderReversalOnStorageEndWarning
+	- UnsoundSpillInMutualRecursion
+	- TransientStorageClearingHelperCollision.
+It is used by:
+	- 0.8.33 (tests/e2e/detectors/test_data/solc-version/0.8.33/static.sol#1)
+
