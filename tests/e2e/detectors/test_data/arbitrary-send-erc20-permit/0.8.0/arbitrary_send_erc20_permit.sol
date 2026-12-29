@@ -2,6 +2,7 @@ pragma solidity 0.8.0;
 
 library SafeERC20 {
     function safeTransferFrom(IERC20 token, address from, address to, uint256 value) internal {}
+    function safePermit(IERC20 token, address owner, address spender, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s) internal {}
 }
 
 interface IERC20 {
@@ -51,6 +52,16 @@ contract C {
 
     function bad4(address from, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s, address to) external {
         erc20.permit(from, address(this), value, deadline, v, r, s);
+        SafeERC20.safeTransferFrom(erc20, from, to, value);
+    }
+
+    function bad5(address from, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s, address to) external {
+        erc20.safePermit(from, address(this), value, deadline, v, r, s);
+        erc20.safeTransferFrom(from, to, value);
+    }
+
+    function bad6(address from, uint256 value, uint256 deadline, uint8 v, bytes32 r, bytes32 s, address to) external {
+        SafeERC20.safePermit(erc20, from, address(this), value, deadline, v, r, s);
         SafeERC20.safeTransferFrom(erc20, from, to, value);
     }
 
