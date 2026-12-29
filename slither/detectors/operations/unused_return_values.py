@@ -49,17 +49,14 @@ contract MyConc{
     WIKI_RECOMMENDATION = "Ensure that all the return values of the function calls are used."
 
     def _is_instance(self, ir: Operation) -> bool:
-        return (
-            isinstance(ir, HighLevelCall)
-            and (
-                (
-                    isinstance(ir.function, Function)
-                    and ir.function.solidity_signature
-                    not in ["transfer(address,uint256)", "transferFrom(address,address,uint256)"]
-                )
-                or not isinstance(ir.function, Function)
+        return isinstance(ir, HighLevelCall) and (
+            (
+                isinstance(ir.function, Function)
+                and ir.function.solidity_signature
+                not in ["transfer(address,uint256)", "transferFrom(address,address,uint256)"]
             )
-        ) or (ir.node.type == NodeType.TRY and isinstance(ir, (Assignment, Unpack)))
+            or not isinstance(ir.function, Function)
+        )
 
     def detect_unused_return_values(self, f: FunctionContract) -> list[Node]:
         """
@@ -91,6 +88,14 @@ contract MyConc{
                         if remove[1] is not None and (remove[0], None) in values_returned:
                             values_returned.remove((remove[0], None))
                         values_returned.remove(remove)
+                        if (
+                            ir.node.type == NodeType.TRY
+                            and isinstance(ir, (Assignment, Unpack))
+                            and ir.lvalue
+                            and not isinstance(ir.lvalue, StateVariable)
+                        ):
+                            values_returned.append((ir.lvalue, None))
+                            nodes_origin[ir.lvalue] = ir
                         # When a tuple is used as a whole (e.g., return A()), remove all
                         # individual tuple element entries to avoid false positives
                         if remove[1] is None and isinstance(read, TupleVariable) and read.type:
