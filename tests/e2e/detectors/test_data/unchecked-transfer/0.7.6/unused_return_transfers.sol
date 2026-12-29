@@ -60,4 +60,19 @@ contract C {
     function good10() public {
         t.other();
     }
+
+    // calling transfer/transferFrom in try/catch
+    function bad2() public {
+        try t.transfer(address(0), 1 ether) returns (bool ok) {
+        } catch {}
+    }
+    function bad3() public {
+        try t.transferFrom(address(this), address(0), 1 ether) returns (bool ok) {
+        } catch {}
+    }
+    function good11() public {
+        try t.transfer(address(0), 1 ether) returns (bool ok) {
+            require(ok, "failed");
+        } catch {}
+    }
 }
