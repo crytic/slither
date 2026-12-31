@@ -41,6 +41,8 @@ class ArbitrarySendErc20:
                 if (
                     "permit(address,address,uint256,uint256,uint8,bytes32,bytes32)"
                     in all_high_level_calls
+                    or "safePermit(address,address,address,uint256,uint256,uint8,bytes32,bytes32)"
+                    in all_library_calls
                 ):
                     ArbitrarySendErc20._arbitrary_from(f, self._permit_results)
                 else:
