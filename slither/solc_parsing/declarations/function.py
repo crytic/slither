@@ -83,6 +83,9 @@ class FunctionSolc(CallerContextExpression):
         self._analyze_type()
 
         self._node_to_nodesolc: dict[Node, NodeSolc] = {}
+        # break and continue nodes of each loop being parsed, innermost loop last
+        self._loop_jumps: list[list[Node]] = []
+        self._jump_targets: dict[Node, Node] = {}
         self._node_to_yulobject: dict[Node, YulBlock] = {}
 
         self._local_variables_parser: list[LocalVariableSolc | LocalVariableInitFromTupleSolc] = []
@@ -429,6 +432,7 @@ class FunctionSolc(CallerContextExpression):
         # WhileStatement = 'while' '(' Expression ')' Statement
 
         node_startWhile = self._new_node(NodeType.STARTLOOP, whilte_statement["src"], scope)
+        self._loop_jumps.append([])
 
         body_scope = Scope(scope.is_checked, False, scope)
         if self.is_compact_ast:
@@ -450,6 +454,7 @@ class FunctionSolc(CallerContextExpression):
         link_underlying_nodes(node_startWhile, node_condition)
         link_underlying_nodes(statement, node_condition)
         link_underlying_nodes(node_condition, node_endWhile)
+        self._set_jump_targets(node_condition, node_endWhile)
 
         return node_endWhile
 
@@ -607,14 +612,17 @@ class FunctionSolc(CallerContextExpression):
 
         body_scope = Scope(scope.is_checked, False, last_scope)
         last_scope = body_scope
+        self._loop_jumps.append([])
         node_body = self._parse_statement(body, node_beforeBody, body_scope)
 
         if post:
             node_loopexpression = self._parse_statement(post, node_body, last_scope)
             link_underlying_nodes(node_loopexpression, node_beforeBody)
+            self._set_jump_targets(node_loopexpression, node_endLoop)
         else:
             # node_loopexpression = None
             link_underlying_nodes(node_body, node_beforeBody)
+            self._set_jump_targets(node_beforeBody, node_endLoop)
 
         if node_condition:
             link_underlying_nodes(node_condition, node_endLoop)
@@ -627,6 +635,7 @@ class FunctionSolc(CallerContextExpression):
 
     def _parse_dowhile(self, do_while_statement: dict, node: NodeSolc, scope: Scope) -> NodeSolc:
         node_startDoWhile = self._new_node(NodeType.STARTLOOP, do_while_statement["src"], scope)
+        self._loop_jumps.append([])
         condition_scope = Scope(scope.is_checked, False, scope)
 
         if self.is_compact_ast:
@@ -659,6 +668,7 @@ class FunctionSolc(CallerContextExpression):
             )
         link_underlying_nodes(statement, node_condition)
         link_underlying_nodes(node_condition, node_endDoWhile)
+        self._set_jump_targets(node_condition, node_endDoWhile)
         return node_endDoWhile
 
     def _construct_try_expression(self, externalCall: dict, parameters_list: dict) -> dict:
@@ -1036,10 +1046,12 @@ class FunctionSolc(CallerContextExpression):
         elif name == "Continue":
             continue_node = self._new_node(NodeType.CONTINUE, statement["src"], scope)
             link_underlying_nodes(node, continue_node)
+            self._add_loop_jump(continue_node)
             node = continue_node
         elif name == "Break":
             break_node = self._new_node(NodeType.BREAK, statement["src"], scope)
             link_underlying_nodes(node, break_node)
+            self._add_loop_jump(break_node)
             node = break_node
         elif name == "Return":
             return_node = self._new_node(NodeType.RETURN, statement["src"], scope)
@@ -1172,91 +1184,23 @@ class FunctionSolc(CallerContextExpression):
     ###################################################################################
     ###################################################################################
 
-    def _find_end_loop(self, node: Node, visited: list[Node], counter: int) -> Node | None:
-        # counter allows to explore nested loop
-        if node in visited:
-            return None
+    def _add_loop_jump(self, node: NodeSolc) -> None:
+        jump = node.underlying_node
+        if not self._loop_jumps:
+            raise ParsingError(f"{jump.type.value} in no-loop context {jump.function}")
+        self._loop_jumps[-1].append(jump)
 
-        if node.type == NodeType.ENDLOOP:
-            if counter == 0:
-                return node
-            counter -= 1
+    def _set_jump_targets(self, continue_target: NodeSolc, break_target: NodeSolc) -> None:
+        for jump in self._loop_jumps.pop():
+            target = break_target if jump.type is NodeType.BREAK else continue_target
+            self._jump_targets[jump] = target.underlying_node
 
-        # nested loop
-        if node.type == NodeType.STARTLOOP:
-            counter += 1
-
-        visited = visited + [node]
-        for son in node.sons:
-            ret = self._find_end_loop(son, visited, counter)
-            if ret:
-                return ret
-
-        return None
-
-    def _find_if_loop(self, node: Node, visited: list[Node], skip_if_loop: int) -> Node | None:
-        if node in visited:
-            return None
-
-        # If skip_if_loop is not 0 it means we are in a nested situation
-        # and we have to skip the closer n loop headers.
-        # If in the fathers there is an EXPRESSION node it's a for loop
-        # and it's the index increment expression
-        if node.type == NodeType.IFLOOP:
-            if skip_if_loop == 0:
-                for father in node.fathers:
-                    if father.type == NodeType.EXPRESSION:
-                        return father
-                return node
-
-        # skip_if_loop works as explained above.
-        # This handle when a for loop doesn't have a condition
-        # e.g. for (;;) {}
-        # and decrement skip_if_loop since we are out of the nested loop
-        if node.type == NodeType.STARTLOOP:
-            if skip_if_loop == 0:
-                return node
-            skip_if_loop -= 1
-
-        # If we find an ENDLOOP means we are in a nested loop
-        # we increment skip_if_loop counter
-        if node.type == NodeType.ENDLOOP:
-            skip_if_loop += 1
-
-        visited = visited + [node]
-        for father in node.fathers:
-            ret = self._find_if_loop(father, visited, skip_if_loop)
-            if ret:
-                return ret
-
-        return None
-
-    def _fix_break_node(self, node: Node) -> None:
-        end_node = self._find_end_loop(node, [], 0)
-
-        if not end_node:
-            # If there is not end condition on the loop
-            # The exploration will reach a STARTLOOP before reaching the endloop
-            # We start with -1 as counter to catch this corner case
-            end_node = self._find_end_loop(node, [], -1)
-            if not end_node:
-                raise ParsingError(f"Break in no-loop context {node.function}")
-
+    def _fix_jump_node(self, node: Node) -> None:
         for son in node.sons:
             son.remove_father(node)
-        node.set_sons([end_node])
-        end_node.add_father(node)
-
-    def _fix_continue_node(self, node: Node) -> None:
-        if_loop_node = self._find_if_loop(node, [], 0)
-
-        if not if_loop_node:
-            raise ParsingError(f"Continue in no-loop context {node.node_id}")
-
-        for son in node.sons:
-            son.remove_father(node)
-        node.set_sons([if_loop_node])
-        if_loop_node.add_father(node)
+        target = self._jump_targets[node]
+        node.set_sons([target])
+        target.add_father(node)
 
     # endregion
     ###################################################################################
@@ -1543,16 +1487,12 @@ class FunctionSolc(CallerContextExpression):
                 for son in node.sons:
                     son.remove_father(node)
                 node.set_sons([])
-            if node.type in [NodeType.BREAK]:
-                self._fix_break_node(node)
-            if node.type in [NodeType.CONTINUE]:
-                self._fix_continue_node(node)
+            if node.type in [NodeType.BREAK, NodeType.CONTINUE]:
+                self._fix_jump_node(node)
             if node.type in [NodeType.TRY]:
                 self._fix_try(node)
 
         # this step needs to happen after all of the break statements are fixed
-        # really, we should be passing some sort of context down so the break statement doesn't
-        # need to be fixed out-of-band in the first place
         for node in self._node_to_nodesolc:
             if node.type in [NodeType.STARTLOOP]:
                 # can we prune? only if after pruning, we have at least one son that isn't itself
