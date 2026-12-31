@@ -65,4 +65,11 @@ contract C {
         SafeERC20.safeTransferFrom(erc20, from, to, value);
     }
 
+
+    // OZ's safePermit does not revert on a failed permit if existing allowance >= value,
+    // allowing a pull from an arbitrary `from` even with a garbage/zeroed signature.
+    function bad7(address from, uint256 value, uint256 deadline, address to) external {
+        erc20.safePermit(from, address(this), value, deadline, 0, bytes32(0), bytes32(0));
+        erc20.safeTransferFrom(from, to, value);
+    }
 }
