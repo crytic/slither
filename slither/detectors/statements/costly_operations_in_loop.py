@@ -16,7 +16,7 @@ def detect_costly_operations_in_loop(contract: Contract) -> Result:
     ret: Result = []
     for f in contract.functions_entry_points:
         if f.is_implemented:
-            costly_operations_in_loop(f.entry_point, 0, [], [], ret)
+            costly_operations_in_loop(f.entry_point, 0, set(), [], ret)
 
     return ret
 
@@ -24,17 +24,20 @@ def detect_costly_operations_in_loop(contract: Contract) -> Result:
 def costly_operations_in_loop(
     node: Node | None,
     in_loop_counter: int,
-    visited: list[Node],
+    visited: set[tuple[Node, bool]],
     calls_stack: list[str],
     ret: Result,
+    *,
+    called_in_loop: bool = False,
 ) -> None:
     if node is None:
         return
 
-    if node in visited:
+    # A function called outside a loop must be explored again when called inside one
+    if (node, called_in_loop) in visited:
         return
     # shared visited
-    visited.append(node)
+    visited.add((node, called_in_loop))
 
     if node.type == NodeType.STARTLOOP:
         in_loop_counter += 1
@@ -50,12 +53,19 @@ def costly_operations_in_loop(
             if isinstance(ir, (InternalCall)) and ir.function:
                 calls_stack.append(node.function.canonical_name)
                 costly_operations_in_loop(
-                    ir.function.entry_point, in_loop_counter, visited, calls_stack, ret
+                    ir.function.entry_point,
+                    in_loop_counter,
+                    visited,
+                    calls_stack,
+                    ret,
+                    called_in_loop=in_loop_counter > 0,
                 )
                 calls_stack.pop()
 
     for son in node.sons:
-        costly_operations_in_loop(son, in_loop_counter, visited, calls_stack, ret)
+        costly_operations_in_loop(
+            son, in_loop_counter, visited, calls_stack, ret, called_in_loop=called_in_loop
+        )
 
 
 class CostlyOperationsInLoop(AbstractDetector):

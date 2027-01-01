@@ -1,0 +1,4 @@
+C.bad_internal(address) (tests/e2e/detectors/test_data/calls-loop/0.7.6/calls_in_loop_reused_helper.sol#12-14) has external calls inside a loop: a.transfer(1) (tests/e2e/detectors/test_data/calls-loop/0.7.6/calls_in_loop_reused_helper.sol#13)
+	Calls stack containing the loop:
+		C.bad(address[])
+
