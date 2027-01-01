@@ -1,0 +1,8 @@
+C.bad_internal(address) (tests/e2e/detectors/test_data/msg-value-loop/0.8.0/msg_value_loop_reused_helper.sol#13-15) use msg.value in a loop: balances[a] += msg.value (tests/e2e/detectors/test_data/msg-value-loop/0.8.0/msg_value_loop_reused_helper.sol#14)
+	Calls stack containing the loop:
+		C.bad(address[])
+
+C.bad2_internal(address[]) (tests/e2e/detectors/test_data/msg-value-loop/0.8.0/msg_value_loop_reused_helper.sol#24-29) use msg.value in a loop: balances[msg.sender] += msg.value (tests/e2e/detectors/test_data/msg-value-loop/0.8.0/msg_value_loop_reused_helper.sol#28)
+	Calls stack containing the loop:
+		C.bad2(address[])
+

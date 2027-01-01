@@ -804,6 +804,11 @@ ALL_TESTS = [
         "0.7.6",
     ),
     Test(
+        all_detectors.MultipleCallsInLoop,
+        "calls_in_loop_reused_helper.sol",
+        "0.7.6",
+    ),
+    Test(
         all_detectors.BuiltinSymbolShadowing,
         "shadowing_builtin_symbols.sol",
         "0.4.25",
@@ -1145,6 +1150,11 @@ ALL_TESTS = [
     Test(
         all_detectors.CostlyOperationsInLoop,
         "multiple_costly_operations_in_loop.sol",
+        "0.7.6",
+    ),
+    Test(
+        all_detectors.CostlyOperationsInLoop,
+        "costly_operations_in_loop_recursive.sol",
         "0.7.6",
     ),
     Test(
@@ -1508,6 +1518,11 @@ ALL_TESTS = [
         "0.8.0",
     ),
     Test(
+        all_detectors.MsgValueInLoop,
+        "msg_value_loop_reused_helper.sol",
+        "0.8.0",
+    ),
+    Test(
         all_detectors.MsgValueInNonPayable,
         "msg_value_in_nonpayable.sol",
         "0.8.0",
@@ -1535,6 +1550,11 @@ ALL_TESTS = [
     Test(
         all_detectors.DelegatecallInLoop,
         "delegatecall_loop.sol",
+        "0.8.0",
+    ),
+    Test(
+        all_detectors.DelegatecallInLoop,
+        "delegatecall_loop_reused_helper.sol",
         "0.8.0",
     ),
     Test(

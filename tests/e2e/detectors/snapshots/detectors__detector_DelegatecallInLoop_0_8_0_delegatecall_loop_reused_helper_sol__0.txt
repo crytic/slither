@@ -1,0 +1,4 @@
+C.bad_internal(address) (tests/e2e/detectors/test_data/delegatecall-loop/0.8.0/delegatecall_loop_reused_helper.sol#16-18) has delegatecall inside a loop in a payable function: address(this).delegatecall(abi.encodeWithSignature(addBalance(address),a)) (tests/e2e/detectors/test_data/delegatecall-loop/0.8.0/delegatecall_loop_reused_helper.sol#17)
+	Calls stack containing the loop:
+		C.bad(address[])
+
