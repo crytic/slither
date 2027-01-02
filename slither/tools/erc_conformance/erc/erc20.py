@@ -39,6 +39,7 @@ def check_erc20(
     approval_race_condition(contract, ret)
 
     for derived_contract in contract.derived_contracts:
-        check_erc20(derived_contract, ret, explored)
+        if derived_contract not in explored:
+            check_erc20(derived_contract, ret, explored)
 
     return ret
