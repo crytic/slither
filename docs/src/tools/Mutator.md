@@ -34,7 +34,8 @@ options:
                         Directories to ignore
   --timeout TIMEOUT     Set timeout for test command (by default 2x the initial test runtime)
   --output-dir OUTPUT_DIR
-                        Name of output directory (by default 'mutation_campaign')
+                        Name of output directory, must be empty if it exists (by default
+                        'mutation_campaign')
   -v, --verbose         log mutants that are caught, uncaught, and fail to compile
   --mutators-to-run MUTATORS_TO_RUN
                         mutant generators to run

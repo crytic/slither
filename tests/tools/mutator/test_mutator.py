@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 from unittest import mock
 
@@ -78,6 +79,38 @@ def test_backup_source_file(solc_binary_path):
 
         assert len(files_dict) == 1
         assert Path(files_dict[file_path]).exists()
+
+
+def test_user_output_dir_is_not_deleted(tmp_path, monkeypatch, caplog):
+    shutil.copy(TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol", tmp_path)
+    user_file = tmp_path / "docs" / "notes.txt"
+    user_file.parent.mkdir()
+    user_file.write_text("keep")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["slither-mutate", "Counter.sol", "--test-cmd", "touch ran", "--output-dir", "docs"],
+    )
+
+    main()
+
+    assert user_file.read_text() == "keep"
+    assert "is not empty" in caplog.text
+    assert not (tmp_path / "ran").exists()
+
+
+def test_default_output_dir_is_cleared(tmp_path, monkeypatch):
+    shutil.copy(TEST_DATA_DIR / "test_source_unit" / "src" / "Counter.sol", tmp_path)
+    old_result = tmp_path / "mutation_campaign" / "old.txt"
+    old_result.parent.mkdir()
+    old_result.touch()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["slither-mutate", "Counter.sol", "--test-cmd", "false"])
+
+    main()
+
+    assert not old_result.exists()
 
 
 @pytest.mark.skipif(

@@ -65,7 +65,8 @@ def parse_args() -> argparse.Namespace:
 
     # output directory argument
     parser.add_argument(
-        "--output-dir", help="Name of output directory (by default 'mutation_campaign')"
+        "--output-dir",
+        help="Name of output directory, must be empty if it exists (by default 'mutation_campaign')",
     )
 
     # to print just all the mutants
@@ -238,11 +239,16 @@ def main() -> None:
 
     # folder where backup files and uncaught mutants are saved
     if output_dir is None:
-        output_dir = "./mutation_campaign"
-
-    output_folder = Path(output_dir).resolve()
-    if output_folder.is_dir():
-        shutil.rmtree(output_folder)
+        output_folder = Path("./mutation_campaign").resolve()
+        if output_folder.is_dir():
+            shutil.rmtree(output_folder)
+    else:
+        output_folder = Path(output_dir).resolve()
+        if output_folder.is_dir() and any(output_folder.iterdir()):
+            logger.error(
+                red(f"Output directory {output_folder} is not empty, use a new or empty one")
+            )
+            return
 
     # setting RR mutator as first mutator
     mutators_list = _get_mutators(mutators_to_run)
