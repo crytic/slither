@@ -206,4 +206,5 @@ def generic_erc_checks(
     logger.info("\n")
 
     for derived_contract in contract.derived_contracts:
-        generic_erc_checks(derived_contract, erc_functions, erc_events, ret, explored)
+        if derived_contract not in explored:
+            generic_erc_checks(derived_contract, erc_functions, erc_events, ret, explored)

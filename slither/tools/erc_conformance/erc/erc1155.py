@@ -56,6 +56,7 @@ def check_erc1155(
     events_safeBatchTransferFrom(contract, ret)
 
     for derived_contract in contract.derived_contracts:
-        check_erc1155(derived_contract, ret, explored)
+        if derived_contract not in explored:
+            check_erc1155(derived_contract, ret, explored)
 
     return ret
